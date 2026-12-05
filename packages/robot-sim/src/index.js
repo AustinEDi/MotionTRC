@@ -6,3 +6,4 @@ export { toUrdf } from './urdf.js';
 export { smoothScript, clampSpeed, trimScript, resampleScript, glide, concatScripts, loopScript, reverseScript, mirrorScript } from './refine.js';
 export { buildProgram, STEP_KINDS } from './moves.js';
 export { toCsv, toJointTrajectory, toRos2Node, toServoStream, toArduino, defaultServoMap } from './export.js';
+export { advise, adviseOne, summarise, servoClassFor, worstCaseTorques, SERVO_CLASSES } from './advisor.js';

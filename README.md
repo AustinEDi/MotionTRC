@@ -4,15 +4,17 @@ TRC is "track" without the a and k.
 
 Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
 
-**Status: step 7 of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
+**Status: step 8 of 9.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
 
 ## Run it
 
 ```bash
-node --test                 # 119 tests, no install needed
+node --test                 # tests, no install needed
 npx eslint .                # lint
-python3 -m http.server 8080 # then open http://localhost:8080/demo/ in Chrome
+python3 serve.py            # then open http://localhost:8080/demo/ in Chrome (no caching)
 ```
+
+If buttons stop working after an update, the browser is mixing old cached files with new ones: use `serve.py` (it disables caching) and reload.
 
 Webcam access needs `localhost` or HTTPS. In the demo, **Simulated people** (1 to 3) needs no camera and no model download. **Start webcam** and **Open video file** download the MediaPipe lite model (about 5 MB) from a CDN on first use.
 
@@ -209,6 +211,12 @@ Step kinds for `buildProgram`: `home`, `wait`, `set` (joint, to), `gripper` (to 
 - **reference-library package.** `new ReferenceLibrary().observe(frame)` keeps numbers only: per class how often it was seen, how many objects, how often held, typical size. It also keeps a capped list of thinned samples. `toCoco(samples, {width, height})`, `toYolo(samples)` and `toDatasetZip(samples, {images})` export COCO json, YOLO label files, `classes.txt`, `data.yaml` and a README in one zip written by a small built-in zip writer. Pictures are included only if you pass them in; the demo does that only when you tick the option, because they show people.
 - **Demo.** Tick "Track objects" before Start. Object boxes appear on the video (dashed when nobody holds them, in the person's colour when held), the Details page lists them and the library table, with export buttons.
 
+## Design advisor (step 8)
+
+`advise(file, { robots, scaleFactors, side, payloadKg, margin })` in `robot-sim` retargets one motion file onto each robot preset at several motion sizes and reports, best first: a 0 to 100 score, the checker's verdict, plain-language notes, and per joint the peak speed, the torque the motion needs (with a 30% margin, never below half the worst resting pose), and the servo class that covers it. `adviseOne` runs a single try, `summarise` sorts tries made one at a time (the demo does this so the page stays responsive), `worstCaseTorques` sizes servos for the arm held straight out, and `servoClassFor(nm)` maps torque to a rough hobby class. Long recordings are thinned to 60 frames for speed. Servo classes are round numbers to choose from, not data sheets.
+
+In the demo, open a motion file on the Live page, then use "Compare designs" in the Robot test on the Details page.
+
 ## Privacy
 
 IDs are anonymous. Recordings stay on the device unless you export them. `.gitignore` excludes `*.motion.json` and `recordings/`, so people's movements are not committed to this public repo.
@@ -233,7 +241,8 @@ tests/                     node --test
 5. Robot arm model, retargeting, feasibility checks, 3D view (done)
 6. Refine scripts, add movements, export to a real build (servo stream, ROS 2, Arduino) (done)
 7. Object tracking and reference library (done)
-8. Design advisor, then legs and balance
+8. Design advisor (done)
+9. Legs and balance
 
 ## Licence
 

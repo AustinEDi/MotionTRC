@@ -21,7 +21,7 @@ import {
 } from '../packages/motion-tracker/src/index.js';
 
 import {
-  PRESETS, buildProgram, checkScript, clampSpeed, concatScripts, fk, getPreset, loopScript, mirrorScript, normalizeRobot,
+  PRESETS, adviseOne, summarise, buildProgram, checkScript, clampSpeed, concatScripts, fk, getPreset, loopScript, mirrorScript, normalizeRobot,
   presetNames, retarget, reverseScript, slowDown, smoothScript, toArduino, toCsv, toJointTrajectory, toRos2Node,
   toServoStream, toUrdf, trimScript,
 } from '../packages/robot-sim/src/index.js';
@@ -1108,3 +1108,39 @@ drawRobot(0);
 
 buildRegionBoxes();
 window.__demo = { get tracker() { return tracker; }, get replay() { return replay; }, get robot() { return robotState; } }; // for the browser smoke test
+
+// ---- design advisor ----------------------------------------------------------------------
+const pause = () => new Promise((r) => setTimeout(r, 0));
+const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+$('adv-run').addEventListener('click', async () => {
+  if (!replay) return;
+  const out = $('adv-out');
+  const btn = $('adv-run');
+  btn.disabled = true;
+  const side = $('robot-side').value;
+  const payloadKg = Number($('adv-payload').value) || 0;
+  const tries = presetNames().flatMap((r) => [1, 0.75, 0.5].map((k) => [r, k]));
+  const done = [];
+  try {
+    for (const [r, k] of tries) {
+      out.textContent = `Trying ${r} at ${Math.round(k * 100)}% (${done.length + 1} of ${tries.length})…`;
+      await pause();
+      done.push(adviseOne(replay.file, r, { scaleFactor: k, side, payloadKg }));
+    }
+  } catch (err) {
+    out.innerHTML = `<p class="verdict fail">${esc(err.message)}</p>`;
+    btn.disabled = false;
+    return;
+  }
+  const rep = summarise(done, { payloadKg });
+  const best = rep.options[0];
+  const rows = rep.options.map((o) => `<tr><td>${esc(o.robot)} · ${Math.round(o.scaleFactor * 100)}%</td><td>${o.score}</td><td class="verdict ${o.verdict}" style="margin:0">${o.verdict}</td></tr>`).join('');
+  const joints = best.joints.map((j) => `<tr><td>${esc(j.name)}</td><td>${j.needNm} Nm</td><td>${esc(j.needClass ?? '–')}</td><td>${j.peakSpeedDegS}/${j.speedLimitDegS}</td></tr>`).join('');
+  out.innerHTML = `<p class="verdict ${best.verdict}">Best fit: ${esc(best.robot)} with the motion at ${Math.round(best.scaleFactor * 100)}% (score ${best.score}/100)</p>
+    <ul>${best.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+    <table><tbody><tr><td class="dim">Joint</td><td class="dim">needs</td><td class="dim">servo class</td><td class="dim">deg/s now/limit</td></tr>${joints}</tbody></table>
+    <h2 style="margin-top:12px">All tries, best first</h2><table><tbody>${rows}</tbody></table>
+    <p class="note">Servo classes are rough hobby ranges with a 30% safety margin. Check the real part's torque at your supply voltage before buying.</p>`;
+  btn.disabled = false;
+});

@@ -58,6 +58,7 @@
   .fill { display: block; height: 100%; background: var(--accent); }
   .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
   [hidden] { display: none !important; }
+  #fatal { position: fixed; left: 0; right: 0; bottom: 0; z-index: 99; background: #d1242f; color: #fff; padding: 10px 14px; font-size: 14px; }
   .note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
 
   html, body { height: 100%; }
@@ -125,7 +126,7 @@
       </div>
       <p id="replay-info" class="note"></p>
     </div>
-    <p id="status" role="status">Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked.</p>
+    <p id="status" role="status">Loading the page script… (build 8). If this line never changes, the script did not start.</p>
   </section>
 
   <section class="datacol" aria-label="Summary">
@@ -207,6 +208,13 @@
         <label class="inline">Size <input id="robot-scale" type="range" min="20" max="150" value="100"> <span id="robot-scale-val">100%</span></label>
         <button id="robot-run" class="primary">Retarget and check</button>
       </div>
+      <h2>Design advisor</h2>
+      <p class="note" style="margin:0 0 8px">Tries each robot at full, three quarter and half motion size and says which build fits, and what servos it needs.</p>
+      <div class="controls">
+        <select id="adv-payload" aria-label="Payload for advice"><option value="0">No payload</option><option value="0.1">0.1 kg</option><option value="0.25" selected>0.25 kg</option><option value="0.5">0.5 kg</option></select>
+        <button id="adv-run" class="primary">Compare designs</button>
+      </div>
+      <div id="adv-out"></div>
       <canvas id="robot-view" width="480" height="320" aria-label="3D view of the robot arm. Drag to rotate."></canvas>
       <div id="robot-report"></div>
       <div id="own-player" hidden>
@@ -253,6 +261,22 @@
     </div>
   </div>
 </main>
-<script type="module" src="./demo.js"></script>
+<div id="fatal" hidden></div>
+<script>
+  // Shows any start-up error on the page itself, since a phone has no easy console.
+  function showFatal(msg) {
+    var el = document.getElementById('fatal');
+    el.textContent = 'MotionTRC could not run: ' + msg + '  (Stale files? Stop the server, run python3 serve.py, then clear this site\'s cache.)';
+    el.hidden = false;
+  }
+  window.addEventListener('error', function (e) { showFatal(e.message || 'script error'); });
+  window.addEventListener('unhandledrejection', function (e) { showFatal(String((e.reason && e.reason.message) || e.reason)); });
+</script>
+<script type="module">
+  import('./demo.js').then(function () {
+    var st = document.getElementById('status');
+    if (st.textContent.indexOf('Loading the page script') === 0) st.textContent = 'Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked. (build 8)';
+  }).catch(function (e) { showFatal(e && e.message ? e.message : String(e)); });
+</script>
 </body>
 </html>
