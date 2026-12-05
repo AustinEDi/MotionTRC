@@ -1,0 +1,8 @@
+{
+  "name": "robot-sim",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Robot arm model, kinematics, motion retargeting and feasibility checks (robot-spec/1, motion-script/1).",
+  "exports": "./src/index.js"
+}

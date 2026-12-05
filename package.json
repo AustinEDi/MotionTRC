@@ -1,0 +1,13 @@
+{
+  "name": "motion-workbench",
+  "version": "0.1.0",
+  "description": "Browser app that turns human motion into robot motion scripts, tested on a virtual robot before a real build.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "lint": "npx eslint .",
+    "serve": "python3 -m http.server 8080"
+  },
+  "engines": { "node": ">=18" }
+}

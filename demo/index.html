@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion Tracker Demo</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --panel: #ffffff; --line: #d5dbe4; --fg: #18202b; --dim: #5d6b7d;
+    --accent: #0a7ea4; --accent-fg: #ffffff; --bone: #d9480f; --joint: #0a7ea4; --stage: #101820;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f141b; --panel: #171e28; --line: #2c3746; --fg: #e8edf4; --dim: #93a1b4; --accent: #4cc9f0; --accent-fg: #06202b; --bone: #f4a63a; --joint: #4cc9f0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
+  h1 { font-size: 20px; margin: 0; grid-column: 1 / -1; }
+  h1 small { display: block; font-weight: 400; font-size: 14px; color: var(--dim); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+  .stage { position: relative; aspect-ratio: 4 / 3; background: var(--stage); border-radius: 8px; overflow: hidden; }
+  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage.mirror video, .stage.mirror canvas { transform: scaleX(-1); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button, .filebtn { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, .filebtn:focus-within, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .filebtn input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+  .regions { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 14px; }
+  .regions label { display: flex; gap: 6px; align-items: center; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 3px 0; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; }
+  #status { color: var(--dim); margin: 10px 0 0; min-height: 1.4em; }
+  #status.err { color: #d1242f; }
+  .row { display: flex; gap: 10px; align-items: center; margin: 0 0 10px; }
+  select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+  .people { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .person { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .person .name { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .person button { padding: 4px 10px; }
+  .person button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .dim { color: var(--dim); }
+  #replay-slider { flex: 1 1 140px; min-width: 0; }
+  #robot { margin-top: 14px; }
+  #robot-view { width: 100%; height: auto; max-width: 100%; aspect-ratio: 3 / 2; background: var(--stage); border-radius: 8px; margin-top: 10px; touch-action: none; cursor: grab; display: block; }
+  .inline { display: inline-flex; gap: 6px; align-items: center; }
+  .verdict { font-weight: 600; margin: 10px 0 4px; }
+  .verdict.pass { color: #1a7f37; } .verdict.warn { color: #9a6700; } .verdict.fail { color: #d1242f; }
+  #robot-report ul { margin: 4px 0; padding-left: 18px; }
+  #robot-report li { margin: 3px 0; }
+  #hand-panel, #face-panel { margin-top: 14px; }
+  .bar { display: grid; grid-template-columns: 9em 1fr 3em; gap: 8px; align-items: center; font-size: 13px; margin: 2px 0; }
+  .bar > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; display: block; }
+  .fill { display: block; height: 100%; background: var(--accent); }
+  .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+  [hidden] { display: none !important; }
+  .note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Motion Tracker Demo <small>Step 5: robot arm test. Everything runs on this device. Nothing is uploaded.</small></h1>
+
+  <section class="panel">
+    <div class="stage mirror" id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay" width="640" height="480"></canvas>
+    </div>
+    <div class="controls">
+      <button id="btn-webcam" class="primary">Start webcam</button>
+      <label class="filebtn">Open video file<input id="file" type="file" accept="video/*"></label>
+      <label class="filebtn">Open motion file<input id="motion-file" type="file" accept=".json,application/json"></label>
+      <button id="btn-sim">Simulated people</button>
+      <button id="btn-stop" disabled>Stop</button>
+      <button id="btn-rec" disabled>Record</button>
+    </div>
+    <div id="replay" hidden>
+      <div class="controls">
+        <button id="replay-play">Play</button>
+        <input id="replay-slider" type="range" min="0" max="0" value="0" aria-label="Replay position">
+        <span id="replay-time" class="dim"></span>
+      </div>
+      <p id="replay-info" class="note"></p>
+    </div>
+    <div id="robot" hidden>
+      <h2>Robot test</h2>
+      <div class="controls">
+        <select id="robot-preset" aria-label="Robot"></select>
+        <select id="robot-side" aria-label="Arm"><option value="right">Right arm</option><option value="left">Left arm</option></select>
+        <select id="robot-payload" aria-label="Payload"><option value="0">No payload</option><option value="0.1">0.1 kg</option><option value="0.25">0.25 kg</option><option value="0.5">0.5 kg</option></select>
+      </div>
+      <div class="controls">
+        <label class="inline"><input type="checkbox" id="robot-centre" checked> Centre motion</label>
+        <label class="inline">Size <input id="robot-scale" type="range" min="20" max="150" value="100"> <span id="robot-scale-val">100%</span></label>
+        <button id="robot-run" class="primary">Retarget and check</button>
+      </div>
+      <canvas id="robot-view" width="480" height="320" aria-label="3D view of the robot arm. Drag to rotate."></canvas>
+      <div id="robot-report"></div>
+      <div class="controls" id="robot-actions" hidden>
+        <button id="robot-slow" hidden>Slow to fit speed</button>
+        <button id="robot-dl-script">Download script</button>
+        <button id="robot-dl-urdf">Download URDF</button>
+      </div>
+    </div>
+    <p id="status" role="status">Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked.</p>
+  </section>
+
+  <section class="panel">
+    <h2>People</h2>
+    <p class="row"><label for="people">How many to track</label>
+      <select id="people"><option>1</option><option>2</option><option>3</option></select></p>
+    <div id="people-list" class="people"><span class="dim">Nobody yet.</span></div>
+    <h2>Body regions</h2>
+    <div class="regions" id="regions"></div>
+    <h2 id="angles-title">Joint angles (deg)</h2>
+    <table><tbody id="angles"></tbody></table>
+    <div id="face-panel" hidden>
+      <h2>Face (expression, head pose)</h2>
+      <p id="face-head" class="row"></p>
+      <div id="face-bars"></div>
+    </div>
+    <div id="hand-panel" hidden>
+      <h2>Finger angles (deg)</h2>
+      <table><tbody id="hand-angles"></tbody></table>
+    </div>
+    <p class="note" id="info">Scale: 1 m = 100 cm (default).</p>
+  </section>
+</main>
+<script type="module" src="./demo.js"></script>
+</body>
+</html>

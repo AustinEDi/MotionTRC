@@ -1,0 +1,8 @@
+node_modules/
+*.zip
+.env
+.env.*
+# Recordings can contain people's movements. Never commit them to a public repo.
+recordings/
+*.motion.json
+*.script.json

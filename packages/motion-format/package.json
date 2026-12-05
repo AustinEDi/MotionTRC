@@ -1,0 +1,9 @@
+{
+  "name": "motion-format",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Versioned motion file format (motion-file/1): create, validate, select, resample, read and write.",
+  "exports": "./src/index.js",
+  "bin": { "motion-info": "./bin/motion-info.mjs" }
+}

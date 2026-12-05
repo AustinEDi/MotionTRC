@@ -1,0 +1,196 @@
+# motion-workbench
+
+Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
+
+**Status: step 5 of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, feasibility checks, URDF) and a demo page that records, replays and tests a motion on a virtual arm. Everything runs in the browser. Nothing is uploaded.
+
+## Run it
+
+```bash
+node --test                 # 100 tests, no install needed
+npx eslint .                # lint
+python3 -m http.server 8080 # then open http://localhost:8080/demo/ in Chrome
+```
+
+Webcam access needs `localhost` or HTTPS. In the demo, **Simulated people** (1 to 3) needs no camera and no model download. **Start webcam** and **Open video file** download the MediaPipe lite model (about 5 MB) from a CDN on first use.
+
+## motion-tracker API
+
+```js
+import { createTracker, createMediaPipePoseDetector, webcamSource } from './packages/motion-tracker/src/index.js';
+
+const tracker = createTracker({
+  detector: createMediaPipePoseDetector(),
+  source: webcamSource(),
+  regions: ['arms', 'hands'],      // or 'full'. Only the needed models run.
+  smoothing: { minCutoff: 1, beta: 0.05 }, // false to turn off
+});
+
+tracker.on('frame', (frame) => { /* motion-frame/1 */ });
+tracker.on('error', (err) => {});
+await tracker.start();
+
+tracker.setRegions(['legs']);
+tracker.calibrate({ upperArmCm: 30, forearmCm: 26, side: 'right' }); // fixes the cm scale
+tracker.record();
+const frames = tracker.stopRecording();
+const motionFile = tracker.exportMotion(frames); // plain JSON
+tracker.stop();
+```
+
+Events: `frame`, `status` (`loading`, `running`, `stopped`, `error`), `regions`, `calibration`, `selected`, `subject-enter`, `subject-exit` (`{ id, t }`), `ended`, `error`.
+
+### Face (step 3)
+
+```js
+createTracker({
+  detector: createMediaPipePoseDetector({ numPoses: 2 }),
+  faceDetector: createMediaPipeFaceDetector({ numFaces: 2 }),
+  regions: ['face', 'arms'],   // the face model runs only while 'face' is selected
+  // faceLandmarks: true,      // also keep the full face mesh in each frame (large)
+});
+// frame.subjects[i].face = null | {
+//   blendshapes: { jawOpen: 0.12, eyeBlinkLeft: 0.9, ... }, // 52 weights, 0 to 1
+//   head: { yaw, pitch, roll },                              // degrees, from the model's transform
+//   anchor: { x, y }                                         // nose tip, image space 0..1
+// }
+```
+
+Blendshape weights and head angles are smoothed with a faster One-Euro filter than the body. Each face is given to the person whose pose nose is nearest. The `head` region (pose points only) never starts the face model. Head angle signs follow the model's matrix, so check the direction on your own camera before relying on it. This layer measures expression and head pose only. It does not recognise or identify anyone.
+
+### Hands (step 2, extra)
+
+```js
+createTracker({
+  detector: createMediaPipePoseDetector({ numPoses: 2 }),
+  handDetector: createMediaPipeHandDetector({ numHands: 4 }), // 2 per person
+  regions: ['arms', 'hands'],
+});
+// frame.subjects[i].hands = { left, right }, each null or
+// { image: 21 points (0..1), world: 21 points (cm), angles: 15 finger joints in degrees }
+```
+
+The hand model runs only while the `hands` region is ticked, so it costs nothing otherwise. Each hand is given to the person whose pose wrist is nearest, and left or right comes from that wrist rather than the model's label, which avoids the mirrored-camera mix-up. Finger angles: 180 is straight, smaller is more bent (`indexPip`, `pinkyDip`, `thumbIp`, and so on). First run downloads about 17 MB with the face model too.
+
+### People and ids (step 2)
+
+```js
+createTracker({ detector: createMediaPipePoseDetector({ numPoses: 3 }), subjects: { minHits: 1, maxAgeS: 1, maxCost: 0.85, sigWeight: 0.25 } });
+tracker.subjectIds;                 // ["person_1", "person_2"], includes anyone briefly out of view
+tracker.selectSubject('person_2');  // person to retarget; null for nobody in particular
+tracker.exportMotion(frames, { subject: 'person_2' }); // default: the selected person
+```
+
+Ids are matched by motion prediction, box overlap and body proportions (Hungarian assignment), survive crossings and a short loss of view, and are never reused in a session. Raise `minHits` to ignore one-frame false detections. Ids are not tied to a face or identity, and reset when the tracker restarts.
+
+### Frame format (`motion-frame/1`)
+
+Units are fixed: cm, degrees, seconds.
+
+```json
+{
+  "schema": "motion-frame/1", "index": 0, "t": 0, "regions": ["arms"], "selected": null,
+  "units": { "length": "cm", "angle": "deg", "time": "s" },
+  "subjects": [{
+    "id": "person_1",
+    "image": [{ "x": 0.5, "y": 0.2, "z": 0, "v": 0.99 }],
+    "world": [{ "x": 0, "y": -25, "z": 0, "v": 0.99 }],
+    "angles": { "rightElbow": 90.0, "rightKnee": null }
+  }]
+}
+```
+
+`image` is normalised 0 to 1. `world` is hip-centred centimetres. Landmarks outside the selected regions are `null`, and so is any angle that needs them. Subject ids are anonymous (`person_1`). Persistent ids across frames come from the subject tracker.
+
+### Your own detector
+
+Any object with `detect(input, tsMs)` returning `[{ image, world }]` works, optionally with `init()` and `close()`.
+
+## motion-format API (step 4)
+
+```js
+import { fromFrames, serialize, parse, validateMotionFile, selectRegions, trim, resample, summary }
+  from './packages/motion-format/src/index.js';
+
+const frames = tracker.stopRecording();
+const file = fromFrames(frames, { subject: 'person_2' });   // one person per file; name them if several were in view
+const text = serialize(file);                               // validates first, never writes a bad file
+const back = parse(text);                                   // upgrades motion-file/0, validates, one readable error
+
+const armsOnly = selectRegions(file, ['arms', 'hands']);    // masks landmarks and angles, drops face
+const clip = trim(file, { fromS: 1, toS: 3 });              // restarts time at 0
+const steady = resample(file, 30);                          // fixed fps by linear blending, gaps are not filled
+validateMotionFile(file);                                   // { ok, errors }
+```
+
+```bash
+node packages/motion-format/bin/motion-info.mjs recording.motion.json   # validate and summarise
+```
+
+### File format (`motion-file/1`)
+
+```json
+{
+  "schema": "motion-file/1", "createdWith": "motion-format/0.1.0",
+  "units": { "length": "cm", "angle": "deg", "time": "s" },
+  "subject": "person_2", "regions": ["arms", "hands"],
+  "calibration": { "scale": 100, "source": "default" },
+  "durationS": 1.55, "fps": 59.96,
+  "frames": [
+    { "t": 0, "image": [ /* 33 points */ ], "world": [ /* 33 points, cm */ ], "angles": { "rightElbow": 90.0 },
+      "hands": { "left": null, "right": { "image": [], "world": [], "angles": {} } },
+      "face": { "blendshapes": { "jawOpen": 0.1 }, "head": { "yaw": 0, "pitch": 0, "roll": 0 }, "anchor": { "x": 0.5, "y": 0.2 } } }
+  ]
+}
+```
+
+One person per file and time always starts at 0. `hands` and `face` appear only when those regions were recorded. Points outside the chosen regions are `null`. `tracker.exportMotion` still gives the old `motion-file/0` draft, which `parse` and `migrate` upgrade.
+
+## robot-sim API (step 5)
+
+```js
+import { getPreset, normalizeRobot, retarget, checkScript, slowDown, toUrdf }
+  from './packages/robot-sim/src/index.js';
+
+const robot = normalizeRobot(getPreset('so-arm-like'));       // or 'arm-3dof', or your own robot-spec/1
+const { script, trace } = retarget(file, robot, { side: 'right', centre: 'auto', scaleFactor: 1 });
+const report = checkScript(script, robot, { payloadKg: 0.1 });
+// report.verdict: 'pass' | 'warn' | 'fail'; report.issues: reach, limit, speed, torque, floor, self
+const slower = slowDown(script, report.stats.slowdownNeeded);  // the first refine tool
+const urdf = toUrdf(robot);                                     // ROS 2, RViz, Gazebo, PyBullet
+```
+
+`retarget` maps the human shoulder onto the robot's shoulder, scales by arm length, and solves inverse kinematics for the wrist joint frame by frame. Wrist flex follows the hand direction, wrist roll stays at 0, and the gripper follows how open the hand is. Coordinates: human world (x towards the person's left, y down, z towards the camera) become robot base frame (x forward, y left, z up). Check the direction on your own recordings.
+
+Robots are plain data (`robot-spec/1`): each joint has an origin, axis, limits, speed, torque and role, each link a mass and radius. The arm stands straight up at all angles 0. The checks are static estimates (gravity torque, speed from frame differences, capsule collision), good for ruling a design in or out, not a replacement for testing the real servos.
+
+`motion-script/1` is the robot-agnostic output: joint names, then frames of `{ t, q (deg), gripper (0 to 100 or null), err (m) }`.
+
+## Privacy
+
+IDs are anonymous. Recordings stay on the device unless you export them. `.gitignore` excludes `*.motion.json` and `recordings/`, so people's movements are not committed to this public repo.
+
+## Layout
+
+```
+packages/motion-tracker/   engine + API
+packages/motion-format/    motion-file/1: create, validate, select, resample, io
+packages/robot-sim/        robot-spec/1, kinematics, retarget, checks, URDF (this step)
+demo/                      demo page
+tests/                     node --test
+```
+
+## Roadmap
+
+1. motion-tracker and API (done)
+2. Subject tracker with persistent anonymous ids and hands (done)
+3. Face layer (done)
+4. Motion file format and body-region selection (done)
+5. Robot arm model, retargeting, feasibility checks, 3D view (this step)
+6. Refine scripts, add movements, export to a real build (servo stream, ROS 2, Arduino), optional Python bridge
+7. Object tracking and reference library
+8. Design advisor, then legs and balance
+
+## Licence
+
+MIT

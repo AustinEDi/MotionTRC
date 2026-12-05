@@ -1,0 +1,9 @@
+{
+  "name": "motion-tracker",
+  "version": "0.1.0",
+  "description": "Standalone in-browser motion tracking engine with an event API. No build step.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": "./src/index.js",
+  "license": "MIT"
+}
