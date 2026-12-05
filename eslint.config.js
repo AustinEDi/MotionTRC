@@ -1,6 +1,6 @@
 // Flat config with no imports, so `npx eslint .` works without installing plugins.
 const browserGlobals = {
-  window: 'readonly', document: 'readonly', navigator: 'readonly', performance: 'readonly', structuredClone: 'readonly',
+  window: 'readonly', document: 'readonly', navigator: 'readonly', performance: 'readonly', structuredClone: 'readonly', Option: 'readonly', getComputedStyle: 'readonly',
   URL: 'readonly', Blob: 'readonly', requestAnimationFrame: 'readonly',
   cancelAnimationFrame: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
   console: 'readonly', queueMicrotask: 'readonly', HTMLVideoElement: 'readonly',
