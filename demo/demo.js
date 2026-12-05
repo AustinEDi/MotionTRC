@@ -13,6 +13,8 @@ import {
   FACE_LINES,
   FACE_PARTS,
   IRIS_CENTRES,
+  analyzeBalance,
+  balanceFrame,
   createTracker,
   faceSummary,
   fileSource,
@@ -21,7 +23,7 @@ import {
 } from '../packages/motion-tracker/src/index.js';
 
 import {
-  PRESETS, adviseOne, summarise, buildProgram, checkScript, clampSpeed, concatScripts, fk, getPreset, loopScript, mirrorScript, normalizeRobot,
+  PRESETS, adviseOne, bipedNames, checkLegs, getBiped, retargetLegs, summarise, buildProgram, checkScript, clampSpeed, concatScripts, fk, getPreset, loopScript, mirrorScript, normalizeRobot,
   presetNames, retarget, reverseScript, slowDown, smoothScript, toArduino, toCsv, toJointTrajectory, toRos2Node,
   toServoStream, toUrdf, trimScript,
 } from '../packages/robot-sim/src/index.js';
@@ -421,6 +423,9 @@ function showSummary(frame) {
       if (s.face.head) rows.push(['head yaw / pitch / roll', `${deg(s.face.head.yaw)} ${deg(s.face.head.pitch)} ${deg(s.face.head.roll)}`]);
       rows.push(['expression', sm.expression], ['eyes open', `${pct(sm.eyeOpen.left)} / ${pct(sm.eyeOpen.right)}`], ['mouth open', pct(sm.mouthOpen)]);
     }
+    const bal = s.world ? balanceFrame(s.world) : null;
+    if (bal?.assessed) rows.push(['balance', bal.inside ? `steady, ${bal.marginCm} cm to the edge` : `TIPPING, ${Math.abs(bal.marginCm)} cm outside`]);
+    else if (bal) rows.push(['balance', `not checked (${bal.reason})`]);
     const held = (frame.objects ?? []).filter((o) => o.heldBy?.subject === s.id).map((o) => o.label);
     if (held.length) rows.push(['holding', held.join(', ')]);
     if (s.hands) rows.push(['hands', ['left', 'right'].filter((k) => s.hands[k]).join(' + ') || 'none']);
@@ -430,6 +435,7 @@ function showSummary(frame) {
 
 function showDetails(frame) {
   showObjects(frame);
+  showBalance(pickSubject(frame));
   const s = pickSubject(frame);
   const quality = $('pose-quality').value;
   $('perf').innerHTML = kv([
@@ -1143,4 +1149,105 @@ $('adv-run').addEventListener('click', async () => {
     <h2 style="margin-top:12px">All tries, best first</h2><table><tbody>${rows}</tbody></table>
     <p class="note">Servo classes are rough hobby ranges with a 30% safety margin. Check the real part's torque at your supply voltage before buying.</p>`;
   btn.disabled = false;
+});
+
+// ---- balance ------------------------------------------------------------------------------
+function showBalance(s) {
+  const kvBox = $('balance-kv');
+  const view = $('balance-view');
+  const c = view.getContext('2d');
+  c.clearRect(0, 0, view.width, view.height);
+  const bal = s?.world ? balanceFrame(s.world) : null;
+  if (!bal) {
+    kvBox.innerHTML = '<span class="dim">Waiting for a person.</span>';
+    return;
+  }
+  if (!bal.assessed) {
+    kvBox.innerHTML = kv([['Status', 'not checked'], ['Why', bal.reason], ['Body seen', pct(bal.coverage)]]);
+    return;
+  }
+  kvBox.innerHTML = kv([
+    ['Status', bal.inside ? 'steady' : 'TIPPING'],
+    ['Margin to the edge', `${bal.marginCm} cm`],
+    ['Support', bal.support],
+    ['Lean forward / side', bal.lean ? `${Math.round(bal.lean.forward)}° / ${Math.round(bal.lean.side)}°` : '–'],
+    ['Body seen', pct(bal.coverage)],
+  ]);
+  // top view: screen x = -world x (the person's left is on the left), screen y = world z (forward is up)
+  const hx = bal.hull.reduce((a, p) => a + p[0], 0) / bal.hull.length;
+  const hz = bal.hull.reduce((a, p) => a + p[1], 0) / bal.hull.length;
+  const k = 3.2;
+  const X = (x) => view.width / 2 - (x - hx) * k;
+  const Y = (z) => view.height / 2 + (z - hz) * k;
+  c.fillStyle = bal.inside ? 'rgba(80,200,120,0.35)' : 'rgba(220,70,70,0.35)';
+  c.strokeStyle = bal.inside ? '#50c878' : '#dc4646';
+  c.lineWidth = 2;
+  if (bal.hull.length >= 3) {
+    c.beginPath();
+    bal.hull.forEach(([x, z], i) => (i ? c.lineTo(X(x), Y(z)) : c.moveTo(X(x), Y(z))));
+    c.closePath();
+    c.fill();
+    c.stroke();
+  } else {
+    c.beginPath();
+    bal.hull.forEach(([x, z], i) => (i ? c.lineTo(X(x), Y(z)) : c.moveTo(X(x), Y(z))));
+    c.stroke();
+  }
+  c.fillStyle = '#ffffff';
+  c.beginPath();
+  c.arc(X(bal.com.x), Y(bal.com.z), 6, 0, Math.PI * 2);
+  c.fill();
+}
+
+$('biped-preset').innerHTML = bipedNames().map((n) => `<option value="${n}">${n}</option>`).join('');
+
+$('legs-run').addEventListener('click', () => {
+  const out = $('legs-out');
+  if (!replay) {
+    out.innerHTML = '<p class="verdict warn">Open a motion file first (Live page). Record one with your whole body in view.</p>';
+    return;
+  }
+  const rep = analyzeBalance(replay.file);
+  const sm = rep.summary;
+  const parts = [`<h2>Human balance</h2><div class="kv">${kv([
+    ['Frames checked', `${sm.assessed} of ${sm.frames} (${sm.assessedPct}%)`],
+    ['Steady frames', sm.balancedPct === null ? '–' : `${sm.balancedPct}%`],
+    ['Smallest margin', sm.minMarginCm === null ? '–' : `${sm.minMarginCm} cm`],
+    ['Both feet / left / right', `${sm.support.double} / ${sm.support.left} / ${sm.support.right}`],
+    ['Steps, cadence', sm.steps ? `${sm.steps}${sm.cadenceSpm ? `, ${sm.cadenceSpm} per min` : ''}` : 'no steps'],
+    ['Biggest lean forward / side', sm.maxLeanForward === null ? '–' : `${Math.round(sm.maxLeanForward)}° / ${Math.round(sm.maxLeanSide)}°`],
+  ])}</div>`];
+  if (sm.assessed === 0) parts.push(`<p class="note">Not checked: ${esc(sm.notAssessedReason ?? 'no data')}. The legs and feet need to be in view.</p>`);
+  const plot = $('legs-plot');
+  const g = plot.getContext('2d');
+  g.clearRect(0, 0, plot.width, plot.height);
+  const ms = rep.frames.filter((f) => f.assessed);
+  plot.hidden = ms.length < 2;
+  if (ms.length >= 2) {
+    const lo = Math.min(-5, ...ms.map((f) => f.marginCm));
+    const hi = Math.max(5, ...ms.map((f) => f.marginCm));
+    const t1 = rep.frames.at(-1).t || 1;
+    const Yp = (v) => plot.height - 10 - ((v - lo) / (hi - lo)) * (plot.height - 20);
+    g.strokeStyle = 'rgba(200,200,210,0.5)';
+    g.beginPath();
+    g.moveTo(0, Yp(0));
+    g.lineTo(plot.width, Yp(0));
+    g.stroke();
+    g.strokeStyle = '#50c878';
+    g.lineWidth = 2;
+    g.beginPath();
+    ms.forEach((f, i) => (i ? g.lineTo((f.t / t1) * plot.width, Yp(f.marginCm)) : g.moveTo((f.t / t1) * plot.width, Yp(f.marginCm))));
+    g.stroke();
+  }
+  try {
+    const biped = getBiped($('biped-preset').value);
+    const script = retargetLegs(replay.file, biped);
+    const check = checkLegs(script, biped, { payloadKg: Number($('biped-payload').value) || 0 });
+    parts.push(`<h2 style="margin-top:12px">${esc(biped.name)} copying the legs</h2><p class="verdict ${check.verdict}">${check.verdict === 'pass' ? 'The robot can stand through the whole motion.' : check.verdict === 'warn' ? 'Possible with warnings.' : 'Not feasible as it is.'}</p>`);
+    if (check.issues.length) parts.push(`<ul>${check.issues.map((i) => `<li>${esc(i.message)}</li>`).join('')}</ul>`);
+    parts.push(`<p class="note">${script.frames.length} frames used (${script.mapping.skippedFrames} skipped), smallest balance margin ${(check.stats.worstMarginM * 100).toFixed(1)} cm. This checks standing balance only, not walking.</p>`);
+  } catch (err) {
+    parts.push(`<p class="verdict warn">${esc(err.message)}</p>`);
+  }
+  out.innerHTML = parts.join('');
 });

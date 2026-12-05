@@ -38,10 +38,10 @@ export function syntheticPose(t, { widen = 1 } = {}) {
   set(26, -0.1 * widen, 0.9);
   set(27, 0.1 * widen, 1.3);
   set(28, -0.1 * widen, 1.3);
-  set(29, 0.1 * widen, 1.36);
-  set(30, -0.1 * widen, 1.36);
-  set(31, 0.14 * widen, 1.38);
-  set(32, -0.14 * widen, 1.38);
+  set(29, 0.1 * widen, 1.36, 0.06); // heels behind the ankle, toes in front (forward is -z)
+  set(30, -0.1 * widen, 1.36, 0.06);
+  set(31, 0.14 * widen, 1.38, -0.12);
+  set(32, -0.14 * widen, 1.38, -0.12);
   const image = world.map((p) => ({ x: 0.5 + p.x * 0.8, y: 0.2 + p.y * 0.5, z: 0, v: p.v }));
   return { image, world };
 }

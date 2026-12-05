@@ -7,3 +7,4 @@ export { smoothScript, clampSpeed, trimScript, resampleScript, glide, concatScri
 export { buildProgram, STEP_KINDS } from './moves.js';
 export { toCsv, toJointTrajectory, toRos2Node, toServoStream, toArduino, defaultServoMap } from './export.js';
 export { advise, adviseOne, summarise, servoClassFor, worstCaseTorques, SERVO_CLASSES } from './advisor.js';
+export { BIPEDS, LEGS_SCHEMA, LEG_JOINTS, bipedNames, checkLegs, getBiped, legJointNames, legPose, retargetLegs } from './legs.js';

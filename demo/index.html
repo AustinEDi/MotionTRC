@@ -99,7 +99,7 @@
 <body>
 <header>
   <h1>MotionTRC</h1>
-  <small>Step 7: objects and the reference library. Everything runs on this device. Nothing is uploaded.</small>
+  <small>Step 9: legs and balance. Everything runs on this device. Nothing is uploaded.</small>
   <nav aria-label="Pages"><button id="tab-live" aria-pressed="true">Live</button><button id="tab-details" aria-pressed="false">Details</button></nav>
 </header>
 
@@ -126,7 +126,7 @@
       </div>
       <p id="replay-info" class="note"></p>
     </div>
-    <p id="status" role="status">Loading the page script… (build 8). If this line never changes, the script did not start.</p>
+    <p id="status" role="status">Loading the page script… (build 9). If this line never changes, the script did not start.</p>
   </section>
 
   <section class="datacol" aria-label="Summary">
@@ -194,6 +194,23 @@
     <div class="card" id="hand-panel" hidden>
       <h2>Finger angles (deg)</h2>
       <table><tbody id="hand-angles"></tbody></table>
+    </div>
+    <div class="card" id="balance-panel">
+      <h2>Balance (live)</h2>
+      <div class="kv" id="balance-kv"><span class="dim">Waiting for a person.</span></div>
+      <canvas id="balance-view" width="300" height="220" style="width:100%;max-width:300px;height:auto;background:var(--stage);border-radius:8px;margin-top:8px" aria-label="Top view: feet area and centre of mass"></canvas>
+      <p class="note">Top view, forward is up. The green area is where the feet support you; the dot is your centre of mass. It needs your legs in view.</p>
+    </div>
+    <div class="card wide" id="legs-panel">
+      <h2>Legs and balance report</h2>
+      <p class="note" style="margin:0 0 8px">Open a motion file recorded with the whole body in view. This checks the human's balance and steps, then tries the leg motion on a small biped.</p>
+      <div class="controls">
+        <select id="biped-preset" aria-label="Biped"></select>
+        <select id="biped-payload" aria-label="Extra weight"><option value="0">No extra weight</option><option value="0.3">0.3 kg</option><option value="0.6">0.6 kg</option></select>
+        <button id="legs-run" class="primary">Analyse balance and legs</button>
+      </div>
+      <div id="legs-out"></div>
+      <canvas id="legs-plot" width="560" height="120" hidden style="width:100%;height:auto;background:var(--stage);border-radius:8px;margin-top:8px" aria-label="Balance margin over time"></canvas>
     </div>
     <div class="card wide">
     <div id="robot" hidden>
@@ -269,13 +286,21 @@
     el.textContent = 'MotionTRC could not run: ' + msg + '  (Stale files? Stop the server, run python3 serve.py, then clear this site\'s cache.)';
     el.hidden = false;
   }
+  window.__trcReady = false;
+  // A tap before the page script has loaded would do nothing, so say so instead.
+  document.addEventListener('click', function (e) {
+    if (window.__trcReady || !e.target.closest || !e.target.closest('button')) return;
+    e.stopPropagation();
+    document.getElementById('status').textContent = 'Still loading the page script. Try again in a moment. (build 9)';
+  }, true);
   window.addEventListener('error', function (e) { showFatal(e.message || 'script error'); });
   window.addEventListener('unhandledrejection', function (e) { showFatal(String((e.reason && e.reason.message) || e.reason)); });
 </script>
 <script type="module">
   import('./demo.js').then(function () {
+    window.__trcReady = true;
     var st = document.getElementById('status');
-    if (st.textContent.indexOf('Loading the page script') === 0) st.textContent = 'Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked. (build 8)';
+    if (st.textContent.indexOf('Loading the page script') === 0 || st.textContent.indexOf('Still loading') === 0) st.textContent = 'Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked. (build 9)';
   }).catch(function (e) { showFatal(e && e.message ? e.message : String(e)); });
 </script>
 </body>

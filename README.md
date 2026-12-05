@@ -4,7 +4,7 @@ TRC is "track" without the a and k.
 
 Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
 
-**Status: step 8 of 9.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
+**Status: step 9 of 9 (first complete version).** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
 
 ## Run it
 
@@ -217,6 +217,13 @@ Step kinds for `buildProgram`: `home`, `wait`, `set` (joint, to), `gripper` (to 
 
 In the demo, open a motion file on the Live page, then use "Compare designs" in the Robot test on the Details page.
 
+## Legs and balance (step 9)
+
+- **Human balance** (`motion-tracker`): `centreOfMass(world)` weights body segments with standard mass fractions and says how much of the body it saw (`coverage`). `supportOf(world)` finds the feet on the ground, `signedMargin` measures how far the centre of mass, dropped straight down, is inside the supporting area (negative = tipping). `balanceFrame(world)` returns `{ assessed, com, support, inside, marginCm, lean, hull }` and says plainly when the legs are out of view; `analyzeBalance(file)` summarises a recording (steady share, smallest margin, support, lean, steps and cadence from the ankles). Single camera estimates: use them to compare movements, not as measurements.
+- **Legged robot** (`robot-sim`): `BIPEDS` presets (`biped-lite`, `biped-tall`), `retargetLegs(file, biped)` copies thigh and shank directions in the side view with flat feet (no IK, scale free), and `checkLegs(script, biped)` tests static standing balance, joint limits, speed and holding torque for every frame. It does not check walking or dynamic balance (no ZMP yet).
+- **Demo.** Live balance card with a top view of the feet area and the centre of mass, a balance line in the summary, and a "Legs and balance report" for an opened motion file.
+- The synthetic person now has feet with depth, so balance can be tried with no camera.
+
 ## Privacy
 
 IDs are anonymous. Recordings stay on the device unless you export them. `.gitignore` excludes `*.motion.json` and `recordings/`, so people's movements are not committed to this public repo.
@@ -242,7 +249,8 @@ tests/                     node --test
 6. Refine scripts, add movements, export to a real build (servo stream, ROS 2, Arduino) (done)
 7. Object tracking and reference library (done)
 8. Design advisor (done)
-9. Legs and balance
+9. Legs and balance (done)
+10. Next ideas: walking (gait phases and ZMP), a Python or ROS bridge, a real-hardware test log
 
 ## Licence
 

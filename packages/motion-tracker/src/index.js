@@ -19,3 +19,4 @@ export { webcamSource, fileSource } from './sources.js';
 export { COCO_LABELS, ObjectTracker, assignHolders, boxIou, resolveObjectOptions } from './objects.js';
 export { createMediaPipeObjectDetector } from './detectors/mediapipe-objects.js';
 export { createSyntheticObjectDetector } from './detectors/synthetic-objects.js';
+export { SEGMENT_MASS, analyzeBalance, balanceFrame, centreOfMass, convexHull, countSteps, signedMargin, supportOf, trunkLean } from './balance.js';
