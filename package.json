@@ -1,5 +1,5 @@
 {
-  "name": "motion-workbench",
+  "name": "motiontrc",
   "version": "0.1.0",
   "description": "Browser app that turns human motion into robot motion scripts, tested on a virtual robot before a real build.",
   "type": "module",

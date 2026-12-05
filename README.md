@@ -1,4 +1,4 @@
-# motion-workbench
+# MotionTRC
 
 Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
 
