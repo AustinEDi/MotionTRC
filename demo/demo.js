@@ -415,7 +415,7 @@ function showSummary(frame) {
     const chips = REGION_NAMES.map((r) => `<span class="chip ${parts.includes(r) ? '' : 'off'}">${r}</span>`).join('');
     const vis = visibleOf(s);
     const rows = [['Landmarks in view', `${vis.filter(Boolean).length} / ${vis.length}`]];
-    for (const [name, [vertex]] of Object.entries(JOINT_TAGS)) if (vis[vertex] && s.angles[name] != null) rows.push([name.replace(/([A-Z])/g, ' $1').toLowerCase(), deg(s.angles[name])]);
+    for (const [name, [vertex]] of Object.entries(JOINT_TAGS)) if (vis[vertex] && s.angles[name] !== null && s.angles[name] !== undefined) rows.push([name.replace(/([A-Z])/g, ' $1').toLowerCase(), deg(s.angles[name])]);
     if (s.face) {
       const sm = faceSummary(s.face.blendshapes);
       if (s.face.head) rows.push(['head yaw / pitch / roll', `${deg(s.face.head.yaw)} ${deg(s.face.head.pitch)} ${deg(s.face.head.roll)}`]);
