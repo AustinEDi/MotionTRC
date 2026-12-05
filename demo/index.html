@@ -14,12 +14,8 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
-  main { max-width: 1000px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
-  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
-  h1 { font-size: 20px; margin: 0; grid-column: 1 / -1; }
-  h1 small { display: block; font-weight: 400; font-size: 14px; color: var(--dim); }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
-  .stage { position: relative; aspect-ratio: 4 / 3; background: var(--stage); border-radius: 8px; overflow: hidden; }
+  .stage { position: relative; flex: 1 1 auto; min-height: 180px; background: var(--stage); border-radius: 8px; overflow: hidden; }
   .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .stage.mirror video, .stage.mirror canvas { transform: scaleX(-1); }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -63,16 +59,55 @@
   .val { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
   [hidden] { display: none !important; }
   .note { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
+
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  header small { color: var(--dim); font-size: 12px; flex: 1 1 200px; }
+  nav { display: flex; gap: 6px; }
+  nav button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .page { flex: 1 1 auto; min-height: 0; }
+  #page-live { display: grid; gap: 10px; padding: 10px; grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); }
+  .stagecol { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 8px; }
+  .datacol { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+  .stagecol .controls { margin-top: 0; flex: none; }
+  .stagecol #status { margin: 0; flex: none; font-size: 13px; }
+  #page-details { overflow-y: auto; padding: 12px; }
+  #page-details .grid { max-width: 1000px; margin: 0 auto; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  #page-details .wide { grid-column: 1 / -1; }
+  @media (max-width: 760px) {
+    #page-live { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .stage { flex: none; height: 40dvh; }
+    header small { display: none; }
+    .stagecol .controls { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+    .stagecol .controls button, .stagecol .controls .filebtn { white-space: nowrap; padding: 6px 10px; font-size: 14px; }
+  }
+  .hud { position: absolute; left: 8px; bottom: 6px; z-index: 2; pointer-events: none; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: #e8edf4; text-shadow: 0 1px 2px #000, 0 0 3px #000; white-space: pre; }
+  .stage.scan video { opacity: .12; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-width: 0; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+  .kv span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .chip { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); }
+  .chip.off { opacity: .45; text-decoration: line-through; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .opts label { display: flex; gap: 6px; align-items: center; }
 </style>
 </head>
 <body>
-<main>
-  <h1>MotionTRC <small>Step 6: refine and export. Everything runs on this device. Nothing is uploaded.</small></h1>
+<header>
+  <h1>MotionTRC</h1>
+  <small>Step 6b: accurate overlay, face detail, details page. Everything runs on this device. Nothing is uploaded.</small>
+  <nav aria-label="Pages"><button id="tab-live" aria-pressed="true">Live</button><button id="tab-details" aria-pressed="false">Details</button></nav>
+</header>
 
-  <section class="panel">
+<main id="page-live" class="page">
+  <section class="stagecol">
     <div class="stage mirror" id="stage">
       <video id="video" playsinline muted></video>
       <canvas id="overlay" width="640" height="480"></canvas>
+      <div class="hud" id="hud"></div>
     </div>
     <div class="controls">
       <button id="btn-webcam" class="primary">Start webcam</button>
@@ -90,6 +125,55 @@
       </div>
       <p id="replay-info" class="note"></p>
     </div>
+    <p id="status" role="status">Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked.</p>
+  </section>
+
+  <section class="datacol" aria-label="Summary">
+    <div class="card">
+      <h2>People</h2>
+      <p class="row"><label for="people">How many to track</label>
+        <select id="people"><option>1</option><option>2</option><option>3</option></select></p>
+      <div id="people-list" class="people"><span class="dim">Nobody yet.</span></div>
+    </div>
+    <div class="card" id="summary"><h2>Summary</h2><span class="dim">Waiting for a person.</span></div>
+    <div class="card">
+      <h2>Show on video</h2>
+      <div class="opts">
+        <label><input type="checkbox" id="opt-hud" checked> Labels</label>
+        <label><input type="checkbox" id="opt-mesh" checked> Face mesh</label>
+        <label><input type="checkbox" id="opt-tex"> Texture</label>
+        <label><input type="checkbox" id="opt-scan"> Dim camera</label>
+      </div>
+      <div class="opts" style="margin-top:8px">
+        <label>Texture detail <select id="tex-detail"><option value="40">Low</option><option value="64" selected>Medium</option><option value="96">High</option></select></label>
+        <label>Body model <select id="pose-quality"><option value="lite">Lite (fast)</option><option value="full">Full (accurate)</option></select></label>
+      </div>
+      <p class="note" id="low-power"></p>
+    </div>
+    <div class="card">
+      <h2>Body regions</h2>
+      <div class="regions" id="regions"></div>
+      <label class="inline"><input type="checkbox" id="sim-nolegs"> Simulated people: hide legs</label>
+    </div>
+  </section>
+</main>
+
+<main id="page-details" class="page" hidden>
+  <div class="grid">
+    <div class="card"><h2>Performance</h2><div class="kv" id="perf"></div></div>
+    <div class="card"><h2 id="body-title">Body</h2><div id="body-parts"></div><div class="kv" id="body-kv"></div></div>
+    <div class="card"><h2 id="angles-title">Joint angles (deg)</h2><table><tbody id="angles"></tbody></table></div>
+    <div class="card" id="face-panel" hidden>
+      <h2>Face</h2>
+      <p id="face-head" class="row"></p>
+      <div class="kv" id="face-kv"></div>
+      <div id="face-bars"></div>
+    </div>
+    <div class="card" id="hand-panel" hidden>
+      <h2>Finger angles (deg)</h2>
+      <table><tbody id="hand-angles"></tbody></table>
+    </div>
+    <div class="card wide">
     <div id="robot" hidden>
       <h2>Robot test</h2>
       <div class="controls">
@@ -144,29 +228,9 @@
         <button id="robot-dl-urdf">Download URDF</button>
       </div>
     </div>
-    <p id="status" role="status">Pick a source to begin. Simulated people need no camera or model download. Hands and face are tracked when their regions are ticked.</p>
-  </section>
-
-  <section class="panel">
-    <h2>People</h2>
-    <p class="row"><label for="people">How many to track</label>
-      <select id="people"><option>1</option><option>2</option><option>3</option></select></p>
-    <div id="people-list" class="people"><span class="dim">Nobody yet.</span></div>
-    <h2>Body regions</h2>
-    <div class="regions" id="regions"></div>
-    <h2 id="angles-title">Joint angles (deg)</h2>
-    <table><tbody id="angles"></tbody></table>
-    <div id="face-panel" hidden>
-      <h2>Face (expression, head pose)</h2>
-      <p id="face-head" class="row"></p>
-      <div id="face-bars"></div>
+      <p class="note" id="info">Scale: 1 m = 100 cm (default). Open a motion file on the Live page to use the robot test.</p>
     </div>
-    <div id="hand-panel" hidden>
-      <h2>Finger angles (deg)</h2>
-      <table><tbody id="hand-angles"></tbody></table>
-    </div>
-    <p class="note" id="info">Scale: 1 m = 100 cm (default).</p>
-  </section>
+  </div>
 </main>
 <script type="module" src="./demo.js"></script>
 </body>

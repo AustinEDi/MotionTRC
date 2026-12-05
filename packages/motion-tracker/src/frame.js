@@ -12,15 +12,18 @@ const roundPoint = (p, d) => (p ? { x: round(p.x, d), y: round(p.y, d), z: round
  * One tracked person in a frame.
  * image: normalised 0..1 landmarks. world: landmarks in cm. angles: degrees or null.
  * face (optional): null or a face from the face detector.
+ * visible (optional): a boolean per pose landmark, true when it is really in view. parts: regions in view.
  * hands (optional): { left, right } from the hand detector, each a hand or null.
  */
-export function buildSubject({ id, image, world, angles, hands, face }) {
+export function buildSubject({ id, image, world, angles, hands, face, visible, parts }) {
   const subject = {
     id,
     image: image.map((p) => roundPoint(p, 4)),
     world: world ? world.map((p) => roundPoint(p, 2)) : null,
     angles: Object.fromEntries(Object.entries(angles).map(([k, v]) => [k, v === null ? null : round(v, 1)])),
   };
+  if (visible) subject.visible = visible.map(Boolean);
+  if (parts) subject.parts = [...parts];
   if (face !== undefined) subject.face = buildFace(face);
   if (hands) subject.hands = { left: buildHand(hands.left), right: buildHand(hands.right) };
   return subject;

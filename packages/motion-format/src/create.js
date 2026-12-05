@@ -32,7 +32,7 @@ export function fromFrames(frames, { subject, regions, calibration, createdWith,
     if (!s) continue;
     const frame = { t: f.t, image: s.image, world: s.world, angles: s.angles };
     if (s.hands !== undefined) frame.hands = s.hands;
-    if (s.face !== undefined) frame.face = s.face;
+    if (s.face !== undefined) frame.face = s.face && s.face.landmarks ? Object.fromEntries(Object.entries(s.face).filter(([k]) => k !== 'landmarks')) : s.face;
     out.push(frame);
   }
   const t0 = out[0].t;

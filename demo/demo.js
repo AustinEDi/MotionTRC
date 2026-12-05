@@ -8,8 +8,13 @@ import {
   createSyntheticDetector,
   createSyntheticFaceDetector,
   createSyntheticHandDetector,
+  FACE_LINES,
+  FACE_PARTS,
+  IRIS_CENTRES,
   createTracker,
+  faceSummary,
   fileSource,
+  groupBlendshapes,
   webcamSource,
 } from '../packages/motion-tracker/src/index.js';
 
@@ -45,18 +50,40 @@ function setStatus(text, isError = false) {
   statusEl.className = isError ? 'err' : '';
 }
 
-function label(text, x, y, color) {
+const JOINT_TAGS = {
+  leftElbow: [13, 'L ELB'], rightElbow: [14, 'R ELB'], leftShoulder: [11, 'L SHO'], rightShoulder: [12, 'R SHO'],
+  leftHip: [23, 'L HIP'], rightHip: [24, 'R HIP'], leftKnee: [25, 'L KNEE'], rightKnee: [26, 'R KNEE'],
+};
+const opt = (id) => Boolean($(id)?.checked);
+const fontSize = () => Math.round(Math.max(canvas.width, canvas.height) / 30);
+
+/** Which pose landmarks are really in view. Uses the tracker's flags, or the score for replayed files. */
+function visibleOf(s) {
+  if (s.visible) return s.visible;
+  return s.image.map((p) => Boolean(p) && (p.v ?? 1) >= 0.5 && p.x > -0.05 && p.x < 1.05 && p.y > -0.05 && p.y < 1.05);
+}
+
+function label(text, x, y, color, size = fontSize()) {
   ctx.save();
   ctx.translate(x, y);
   if (mirrored) ctx.scale(-1, 1); // keep the text readable on the mirrored webcam view
-  ctx.font = `${Math.round(canvas.height / 28)}px system-ui, sans-serif`;
+  ctx.font = `${size}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
   ctx.strokeText(text, 0, 0);
   ctx.fillStyle = color;
   ctx.fillText(text, 0, 0);
   ctx.restore();
+}
+
+function seg(x1, y1, x2, y2, color, width = 1) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
 }
 
 function drawHand(hand, color, w, h) {
@@ -77,54 +104,280 @@ function drawHand(hand, color, w, h) {
   }
 }
 
+function loop(lm, idx, w, h, close = true) {
+  ctx.beginPath();
+  idx.forEach((k, i) => {
+    const p = lm[k];
+    if (i === 0) ctx.moveTo(p.x * w, p.y * h);
+    else ctx.lineTo(p.x * w, p.y * h);
+  });
+  if (close) ctx.closePath();
+  ctx.stroke();
+}
+
+/** Face outline, eyes, brows, lips and irises from the 478-point mesh. Cheap: a few short paths. */
+function drawFaceMesh(f, color, w, h, dots) {
+  const lm = f.landmarks;
+  if (dots) {
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    for (let i = 0; i < lm.length; i += 1) ctx.fillRect(lm[i].x * w - 0.75, lm[i].y * h - 0.75, 1.5, 1.5);
+  }
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 1.5;
+  loop(lm, FACE_PARTS.oval, w, h);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  for (const name of ['rightEye', 'leftEye', 'lipsOuter', 'lipsInner']) loop(lm, FACE_PARTS[name], w, h);
+  for (const name of FACE_LINES) loop(lm, FACE_PARTS[name], w, h, false);
+  ctx.strokeStyle = '#ffffff';
+  for (const name of ['rightIris', 'leftIris']) loop(lm, FACE_PARTS[name], w, h);
+  ctx.fillStyle = '#ffffff';
+  for (const k of [IRIS_CENTRES.right, IRIS_CENTRES.left]) {
+    ctx.beginPath();
+    ctx.arc(lm[k].x * w, lm[k].y * h, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ---- texture: a coarse dot "scan" of the person, sampled from a tiny copy of the video ----
+let sampler = null;
+const LEVELS = [0.28, 0.5, 0.72, 0.95];
+
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function drawTexture(frame) {
+  if (!video.videoWidth || video.readyState < 2) return; // simulated people have no picture
+  const cols = Number($('tex-detail').value) || 64;
+  const rows = Math.max(8, Math.round((cols * canvas.height) / canvas.width));
+  if (!sampler || sampler.cols !== cols || sampler.rows !== rows) {
+    const c = document.createElement('canvas');
+    c.width = cols;
+    c.height = rows;
+    sampler = { c, cols, rows, x: c.getContext('2d', { willReadFrequently: true }) };
+  }
+  sampler.x.drawImage(video, 0, 0, cols, rows);
+  const data = sampler.x.getImageData(0, 0, cols, rows).data;
+  const cw = canvas.width / cols;
+  const ch = canvas.height / rows;
+  const buckets = LEVELS.map(() => []);
+  for (const s of frame.subjects) {
+    const vis = visibleOf(s);
+    const segs = [];
+    for (const [a, b] of BONES) if (vis[a] && vis[b]) segs.push([s.image[a].x, s.image[a].y, s.image[b].x, s.image[b].y]);
+    const nose = vis[0] ? s.image[0] : null;
+    const sh = vis[11] && vis[12] ? Math.hypot(s.image[11].x - s.image[12].x, s.image[11].y - s.image[12].y) : 0.2;
+    const r = Math.max(0.05, sh * 0.4);
+    if (nose) segs.push([nose.x, nose.y - r * 0.2, nose.x, nose.y + r * 0.6]);
+    if (segs.length === 0) continue;
+    const xs = segs.flatMap((g) => [g[0], g[2]]);
+    const ys = segs.flatMap((g) => [g[1], g[3]]);
+    const x0 = Math.max(0, Math.floor((Math.min(...xs) - r) * cols));
+    const x1 = Math.min(cols - 1, Math.ceil((Math.max(...xs) + r) * cols));
+    const y0 = Math.max(0, Math.floor((Math.min(...ys) - r) * rows));
+    const y1 = Math.min(rows - 1, Math.ceil((Math.max(...ys) + r) * rows));
+    for (let j = y0; j <= y1; j += 1) {
+      for (let i = x0; i <= x1; i += 1) {
+        const px = (i + 0.5) / cols;
+        const py = (j + 0.5) / rows;
+        if (!segs.some((g) => distToSegment(px, py, g[0], g[1], g[2], g[3]) < r)) continue;
+        const o = (j * cols + i) * 4;
+        const lum = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) / 255;
+        if (lum < 0.12) continue;
+        buckets[Math.min(3, Math.floor(lum * 4))].push(i * cw, j * ch);
+      }
+    }
+  }
+  buckets.forEach((pts, level) => {
+    ctx.fillStyle = `rgba(255,255,255,${LEVELS[level]})`;
+    const size = Math.max(cw, ch) * (0.3 + level * 0.15);
+    ctx.beginPath();
+    for (let k = 0; k < pts.length; k += 2) ctx.rect(pts[k] + (cw - size) / 2, pts[k + 1] + (ch - size) / 2, size, size);
+    ctx.fill();
+  });
+}
+
+function drawTags(s, vis, color, w, h) {
+  const fs = Math.round(fontSize() * 0.8);
+  for (const [name, [vertex, text]] of Object.entries(JOINT_TAGS)) {
+    const v = s.angles[name];
+    if (v === null || v === undefined || !vis[vertex]) continue;
+    const p = s.image[vertex];
+    const out = p.x < 0.5 ? -1 : 1;
+    const tx = Math.max(fs * 3, Math.min(w - fs * 3, p.x * w + out * w * 0.09));
+    const ty = p.y * h - fs * 0.6;
+    seg(p.x * w, p.y * h, tx - out * fs * 1.6, ty + fs * 0.3, color, 1);
+    label(`${text} ${Math.round(v)}°`, tx, ty, color, fs);
+  }
+  if (s.face) {
+    const a = s.face.anchor;
+    const sm = faceSummary(s.face.blendshapes);
+    const out = a.x < 0.5 ? 1 : -1;
+    const tx = Math.max(fs * 4, Math.min(w - fs * 4, a.x * w + out * w * 0.16));
+    seg(a.x * w, a.y * h, tx - out * fs * 2.4, a.y * h - fs * 0.3, color, 1);
+    if (s.face.head) label(`YAW ${Math.round(s.face.head.yaw)} PIT ${Math.round(s.face.head.pitch)} ROL ${Math.round(s.face.head.roll)}`, tx, a.y * h - fs * 1.2, '#ffffff', fs);
+    label(sm.expression.toUpperCase(), tx, a.y * h, color, fs);
+  }
+}
+
 function draw(frame) {
   const w = canvas.width;
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
+  if (opt('opt-tex')) {
+    try {
+      drawTexture(frame);
+    } catch {
+      $('opt-tex').checked = false;
+      $('low-power').textContent = 'Texture stopped: this browser would not let me read the video. Everything else still works.';
+    }
+  }
   for (const s of frame.subjects) {
     const color = colorFor(s.id);
+    const vis = visibleOf(s);
     ctx.strokeStyle = color;
     ctx.lineWidth = s.id === frame.selected ? 5 : 3;
     const hasHands = Boolean(s.hands && (s.hands.left || s.hands.right));
     for (const [a, b] of BONES) {
       if (hasHands && (HAND_POSE_POINTS.has(a) || HAND_POSE_POINTS.has(b))) continue;
-      const p = s.image[a];
-      const q = s.image[b];
-      if (!p || !q) continue;
+      if (!vis[a] || !vis[b]) continue; // never draw a bone that is not really in view
       ctx.beginPath();
-      ctx.moveTo(p.x * w, p.y * h);
-      ctx.lineTo(q.x * w, q.y * h);
+      ctx.moveTo(s.image[a].x * w, s.image[a].y * h);
+      ctx.lineTo(s.image[b].x * w, s.image[b].y * h);
       ctx.stroke();
     }
     ctx.fillStyle = color;
     s.image.forEach((p, i) => {
-      if (!p || (hasHands && HAND_POSE_POINTS.has(i))) return;
+      if (!vis[i] || (hasHands && HAND_POSE_POINTS.has(i))) return;
+      if (i >= 1 && i <= 10 && s.face?.landmarks) return; // the face mesh replaces the coarse face points
       ctx.beginPath();
       ctx.arc(p.x * w, p.y * h, 4, 0, Math.PI * 2);
       ctx.fill();
     });
     if (s.face) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(s.face.anchor.x * w, s.face.anchor.y * h, 14, 0, Math.PI * 2);
-      ctx.stroke();
+      if (s.face.landmarks && opt('opt-mesh')) drawFaceMesh(s.face, color, w, h, opt('opt-tex'));
+      else {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(s.face.anchor.x * w, s.face.anchor.y * h, 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     for (const hand of [s.hands?.left, s.hands?.right]) drawHand(hand, color, w, h);
-    const top = s.image.filter(Boolean).reduce((m, p) => (p.y < m.y ? p : m), { y: Infinity, x: 0 });
-    if (top.y !== Infinity) label(s.id, top.x * w, Math.max(top.y * h - 12, 18), color);
+    if (opt('opt-hud')) {
+      const top = s.image.filter((p, i) => p && vis[i]).reduce((m, p) => (p.y < m.y ? p : m), { y: Infinity, x: 0 });
+      if (top.y !== Infinity) label(s.id, top.x * w, Math.max(top.y * h - 12, fontSize()), color);
+      drawTags(s, vis, color, w, h);
+    }
   }
 }
 
-function showAngles(frame) {
-  const s = frame.subjects.find((x) => x.id === frame.selected) ?? frame.subjects[0];
+// ---- speed watch: if the device struggles, the optional extras switch themselves off ----
+const perf = { last: 0, ms: 0, fps: 0, slowSince: 0, lowPower: false };
+
+function watchSpeed(frame) {
+  const now = performance.now();
+  if (perf.last) {
+    const dt = now - perf.last;
+    perf.ms = perf.ms ? perf.ms * 0.9 + dt * 0.1 : dt;
+    perf.fps = 1000 / perf.ms;
+  }
+  perf.last = now;
+  const heavy = opt('opt-tex');
+  if (heavy && perf.fps > 0 && perf.fps < 8) {
+    perf.slowSince ||= now;
+    if (now - perf.slowSince > 3000) {
+      $('opt-tex').checked = false;
+      perf.lowPower = true;
+      perf.slowSince = 0;
+      $('low-power').textContent = 'Low power: the texture was switched off because the frame rate fell below 8. Turn it on again, or pick Low detail.';
+    }
+  } else perf.slowSince = 0;
+  return frame;
+}
+
+const pct = (v) => `${Math.round(v * 100)}%`;
+const deg = (v) => (v === null || v === undefined ? '–' : `${Math.round(v)}°`);
+const kv = (rows) => rows.map(([a, b]) => `<span class="dim">${a}</span><span>${b}</span>`).join('');
+const REGION_NAMES = ['face', 'head', 'torso', 'arms', 'hands', 'legs'];
+
+function pickSubject(frame) {
+  return frame.subjects.find((x) => x.id === frame.selected) ?? frame.subjects[0];
+}
+
+function showSummary(frame) {
+  const box = $('summary');
+  const hud = $('hud');
+  const fps = perf.fps ? `${perf.fps.toFixed(0)} fps` : '';
+  hud.textContent = [`TRC ${fps}`, `${frame.subjects.length} ${frame.subjects.length === 1 ? 'person' : 'people'}`, ...frame.subjects.map((s) => `${s.id}  ${(s.parts ?? []).join(' ') || '–'}`)].join('\n');
+  if (frame.subjects.length === 0) {
+    box.innerHTML = '<h2>Summary</h2><span class="dim">Nobody in view.</span>';
+    return;
+  }
+  box.innerHTML = '<h2>Summary</h2>' + frame.subjects.map((s) => {
+    const parts = s.parts ?? REGION_NAMES;
+    const chips = REGION_NAMES.map((r) => `<span class="chip ${parts.includes(r) ? '' : 'off'}">${r}</span>`).join('');
+    const vis = visibleOf(s);
+    const rows = [['Landmarks in view', `${vis.filter(Boolean).length} / ${vis.length}`]];
+    for (const [name, [vertex]] of Object.entries(JOINT_TAGS)) if (vis[vertex] && s.angles[name] != null) rows.push([name.replace(/([A-Z])/g, ' $1').toLowerCase(), deg(s.angles[name])]);
+    if (s.face) {
+      const sm = faceSummary(s.face.blendshapes);
+      if (s.face.head) rows.push(['head yaw / pitch / roll', `${deg(s.face.head.yaw)} ${deg(s.face.head.pitch)} ${deg(s.face.head.roll)}`]);
+      rows.push(['expression', sm.expression], ['eyes open', `${pct(sm.eyeOpen.left)} / ${pct(sm.eyeOpen.right)}`], ['mouth open', pct(sm.mouthOpen)]);
+    }
+    if (s.hands) rows.push(['hands', ['left', 'right'].filter((k) => s.hands[k]).join(' + ') || 'none']);
+    return `<div style="margin-bottom:10px"><span class="swatch" style="background:${colorFor(s.id)}"></span> <b>${s.id}</b>${s.id === frame.selected ? ' (following)' : ''}<div class="chips">${chips}</div><div class="kv">${kv(rows)}</div></div>`;
+  }).join('');
+}
+
+function showDetails(frame) {
+  const s = pickSubject(frame);
+  const quality = $('pose-quality').value;
+  $('perf').innerHTML = kv([
+    ['Frame rate', perf.fps ? `${perf.fps.toFixed(1)} fps` : '–'],
+    ['Frame time', perf.ms ? `${perf.ms.toFixed(0)} ms` : '–'],
+    ['Body model', quality],
+    ['Texture', opt('opt-tex') ? `on, ${$('tex-detail').value} columns` : 'off'],
+    ['Face mesh', opt('opt-mesh') ? 'on (478 points)' : 'off'],
+    ['Low power switch', perf.lowPower ? 'texture was switched off' : 'not needed'],
+    ['Processor threads', String(navigator.hardwareConcurrency ?? '–')],
+  ]);
+  $('body-title').textContent = s ? `Body · ${s.id}` : 'Body';
+  if (!s) {
+    $('body-parts').innerHTML = '<span class="dim">Nobody in view.</span>';
+    $('body-kv').innerHTML = '';
+  } else {
+    const vis = visibleOf(s);
+    const parts = s.parts ?? REGION_NAMES;
+    $('body-parts').innerHTML = `<div class="chips">${REGION_NAMES.map((r) => `<span class="chip ${parts.includes(r) ? '' : 'off'}">${r}</span>`).join('')}</div>`;
+    const NAMES = ['nose', 'l eye in', 'l eye', 'l eye out', 'r eye in', 'r eye', 'r eye out', 'l ear', 'r ear', 'mouth l', 'mouth r', 'l shoulder', 'r shoulder', 'l elbow', 'r elbow', 'l wrist', 'r wrist', 'l pinky', 'r pinky', 'l index', 'r index', 'l thumb', 'r thumb', 'l hip', 'r hip', 'l knee', 'r knee', 'l ankle', 'r ankle', 'l heel', 'r heel', 'l toe', 'r toe'];
+    const hidden = NAMES.filter((_, i) => !vis[i]);
+    $('body-kv').innerHTML = kv([
+      ['In view', `${vis.filter(Boolean).length} of ${vis.length}`],
+      ['Hidden', hidden.length ? hidden.join(', ') : 'none'],
+      ['Scale', 'cm (world)'],
+    ]);
+  }
   $('angles-title').textContent = s ? `Joint angles (deg) · ${s.id}` : 'Joint angles (deg)';
   const rows = s ? Object.entries(s.angles) : [];
   $('angles').innerHTML = rows
-    .map(([name, v]) => `<tr><td>${name}</td><td>${v === null ? '–' : v.toFixed(1)}</td></tr>`)
+    .map(([name, v]) => `<tr><td>${name}</td><td>${v === null ? 'not in view' : v.toFixed(1)}</td></tr>`)
     .join('');
   showHandAngles(s);
   showFace(s);
+}
+
+function showAngles(frame) {
+  watchSpeed(frame);
+  showSummary(frame);
+  if (!$('page-details').hidden) showDetails(frame);
 }
 
 function showFace(s) {
@@ -137,15 +390,34 @@ function showFace(s) {
   const f = s.face;
   if (!f) {
     $('face-head').textContent = 'No face found for this person.';
+    $('face-kv').innerHTML = '';
     $('face-bars').innerHTML = '';
     return;
   }
   $('face-head').textContent = f.head
     ? `Head  yaw ${f.head.yaw.toFixed(0)}°  pitch ${f.head.pitch.toFixed(0)}°  roll ${f.head.roll.toFixed(0)}°`
     : 'Head pose unavailable.';
-  const top = Object.entries(f.blendshapes).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  $('face-bars').innerHTML = top
-    .map(([name, v]) => `<div class="bar"><span>${name}</span><span class="track"><span class="fill" style="width:${Math.round(v * 100)}%"></span></span><span class="val">${v.toFixed(2)}</span></div>`)
+  const sm = faceSummary(f.blendshapes);
+  $('face-kv').innerHTML = kv([
+    ['Expression', sm.expression],
+    ['Eyes open L / R', `${pct(sm.eyeOpen.left)} / ${pct(sm.eyeOpen.right)}`],
+    ['Blink', pct(sm.blink)],
+    ['Mouth open', pct(sm.mouthOpen)],
+    ['Smile', pct(sm.smile)],
+    ['Frown', pct(sm.frown)],
+    ['Brow raise / lower', `${pct(sm.browRaise)} / ${pct(sm.browDown)}`],
+    ['Gaze (x, y)', `${sm.gaze.x.toFixed(2)}, ${sm.gaze.y.toFixed(2)}`],
+    ['Mesh points', f.landmarks ? String(f.landmarks.length) : 'off'],
+  ]);
+  const groups = groupBlendshapes(f.blendshapes);
+  $('face-bars').innerHTML = Object.entries(groups)
+    .map(([g, items]) => {
+      const top = Object.entries(items).filter(([, v]) => v >= 0.03).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      if (top.length === 0) return '';
+      return `<h2 style="margin-top:10px">${g}</h2>` + top
+        .map(([name, v]) => `<div class="bar"><span>${name}</span><span class="track"><span class="fill" style="width:${Math.round(v * 100)}%"></span></span><span class="val">${v.toFixed(2)}</span></div>`)
+        .join('');
+    })
     .join('');
 }
 
@@ -226,14 +498,23 @@ async function begin(kind, file) {
   const people = Number($('people').value) || 1;
   mirrored = kind === 'webcam';
   if (kind === 'sim') {
-    detector = createSyntheticDetector({ people });
+    const base = createSyntheticDetector({ people });
+    detector = {
+      ...base,
+      detect: async (...a) => {
+        const out = await base.detect(...a);
+        if (!$('sim-nolegs').checked) return out;
+        const hide = (pts) => pts.map((p, i) => (i >= 25 ? { ...p, v: 0.02 } : p));
+        return out.map((d) => ({ image: hide(d.image), world: hide(d.world) }));
+      },
+    };
     handDetector = createSyntheticHandDetector({ people });
     faceDetector = createSyntheticFaceDetector({ people });
     stage.classList.remove('mirror');
     canvas.width = 640;
     canvas.height = 480;
   } else {
-    detector = createMediaPipePoseDetector({ numPoses: people });
+    detector = createMediaPipePoseDetector({ numPoses: people, quality: $('pose-quality').value });
     handDetector = createMediaPipeHandDetector({ numHands: people * 2 });
     faceDetector = createMediaPipeFaceDetector({ numFaces: people });
     source = kind === 'webcam' ? webcamSource({ video }) : fileSource(file, { video });
@@ -241,13 +522,14 @@ async function begin(kind, file) {
     video.addEventListener(
       'loadedmetadata',
       () => {
-        canvas.width = video.videoWidth || 640;
-        canvas.height = video.videoHeight || 480;
+        const k = Math.min(1, 640 / Math.max(video.videoWidth || 640, video.videoHeight || 480)); // draw small: cheaper and sharper text
+        canvas.width = Math.round((video.videoWidth || 640) * k);
+        canvas.height = Math.round((video.videoHeight || 480) * k);
       },
       { once: true },
     );
   }
-  tracker = createTracker({ detector, handDetector, faceDetector, source, regions: selectedRegions() });
+  tracker = createTracker({ detector, handDetector, faceDetector, faceLandmarks: true, source, regions: selectedRegions() });
   tracker.on('frame', (frame) => {
     draw(frame);
     showAngles(frame);
@@ -287,6 +569,27 @@ $('people-list').addEventListener('click', (e) => {
   const id = e.target?.dataset?.id;
   if (!id || !tracker) return;
   tracker.selectSubject(tracker.selected === id ? null : id);
+});
+
+function setPage(name) {
+  const live = name !== 'details';
+  $('page-live').hidden = !live;
+  $('page-details').hidden = live;
+  $('tab-live').setAttribute('aria-pressed', String(live));
+  $('tab-details').setAttribute('aria-pressed', String(!live));
+  try {
+    history.replaceState(null, '', live ? '#live' : '#details');
+  } catch {
+    // some browsers refuse; the tabs still work
+  }
+}
+$('tab-live').addEventListener('click', () => setPage('live'));
+$('tab-details').addEventListener('click', () => setPage('details'));
+setPage(location.hash === '#details' ? 'details' : 'live');
+$('opt-scan').addEventListener('change', (e) => stage.classList.toggle('scan', e.target.checked));
+$('opt-tex').addEventListener('change', () => {
+  perf.lowPower = false;
+  $('low-power').textContent = '';
 });
 
 $('btn-webcam').addEventListener('click', () => begin('webcam'));
@@ -389,6 +692,7 @@ async function openMotionFile(fileObj) {
   canvas.height = 480;
   stopReplayLoop();
   replay = { file, i: 0, raf: 0 };
+  setPage('details');
   robotState = null;
   $('robot').hidden = false;
   $('robot-report').innerHTML = '';

@@ -1,5 +1,6 @@
+import { VisibilityGate, visibleRegions } from './visibility.js';
 import { Emitter } from './emitter.js';
-import { applyMask, modelsNeeded, normalizeRegions } from './regions.js';
+import { ALL_REGIONS, applyMask, modelsNeeded, normalizeRegions } from './regions.js';
 import { LandmarkSmoother } from './filters.js';
 import { jointAngles } from './angles.js';
 import { Calibration } from './calibration.js';
@@ -27,7 +28,10 @@ const defaultCancel = (h) =>
  * faceDetector: optional { detect(input, tsMs) -> [{ image, blendshapes, matrix }] }. It runs only
  *   while the 'face' region is selected. Each face goes to the person whose pose nose is nearest, and
  *   subjects then carry `face: null | { blendshapes, head: {yaw,pitch,roll}, anchor }`.
- *   faceLandmarks: true also keeps the full face mesh in the frame (large).
+ *   faceLandmarks: true also keeps the full face mesh (478 points) in live frames. Recordings never keep it.
+ * visibility: { on, off, margin, smoothing } for the gate that hides landmarks that are off screen or
+ *   hidden (see VisibilityGate), or false to turn it off. Subjects carry `visible` (a boolean per pose
+ *   landmark) and `parts` (the regions in view); hidden points are null in `world` and in the angles.
  * subjects: options for the person tracker { minHits, maxAgeS, maxCost, sigWeight }.
  *
  * Events: 'frame' (motion-frame/1), 'status', 'regions', 'calibration', 'selected',
@@ -38,6 +42,7 @@ export function createTracker({
   handDetector = null,
   faceDetector = null,
   faceLandmarks = false,
+  visibility = {},
   source = null,
   regions,
   smoothing = {},
@@ -49,7 +54,7 @@ export function createTracker({
   if (!detector || typeof detector.detect !== 'function') {
     throw new TypeError('createTracker needs a detector with a detect() method');
   }
-  return new MotionTracker({ detector, handDetector, faceDetector, faceLandmarks, source, regions, smoothing, subjects, calibration, schedule, cancel });
+  return new MotionTracker({ detector, handDetector, faceDetector, faceLandmarks, visibility, source, regions, smoothing, subjects, calibration, schedule, cancel });
 }
 
 class MotionTracker {
@@ -57,6 +62,8 @@ class MotionTracker {
   #handDetector;
   #faceDetector;
   #faceLandmarks;
+  #visibility;
+  #gates = new Map();
   #source;
   #regions;
   #smoothing;
@@ -78,12 +85,13 @@ class MotionTracker {
   #subjects;
   #selected = null;
 
-  constructor({ detector, handDetector, faceDetector, faceLandmarks, source, regions, smoothing, subjects, calibration, schedule, cancel }) {
+  constructor({ detector, handDetector, faceDetector, faceLandmarks, visibility, source, regions, smoothing, subjects, calibration, schedule, cancel }) {
     this.#subjects = new SubjectTracker(subjects);
     this.#detector = detector;
     this.#handDetector = handDetector;
     this.#faceDetector = faceDetector;
     this.#faceLandmarks = faceLandmarks;
+    this.#visibility = visibility;
     this.#source = source;
     this.#regions = normalizeRegions(regions);
     this.#smoothing = smoothing;
@@ -181,13 +189,14 @@ class MotionTracker {
     for (const id of exited) {
       for (const key of [id, `${id}:left`, `${id}:right`]) this.#smoothers.delete(key);
       this.#faceSmoothers.delete(`${id}:face`);
+      this.#gates.delete(id);
     }
     for (const id of entered) this.#emitter.emit('subject-enter', { id, t });
     for (const id of exited) this.#emitter.emit('subject-exit', { id, t });
     const frame = buildFrame({ index: this.#index, t, regions: this.#regions, subjects, selected: this.#selected });
     this.#index += 1;
     this.#latest = frame;
-    this.#recorded?.push(frame);
+    this.#recorded?.push(withoutMesh(frame));
     this.#emitter.emit('frame', frame);
     return frame;
   }
@@ -240,14 +249,32 @@ class MotionTracker {
     return this.#smoothers.get(id);
   }
 
+  #visibleFor(id, image) {
+    if (this.#visibility === false) return image.map(Boolean);
+    if (!this.#gates.has(id)) this.#gates.set(id, new VisibilityGate(this.#visibility));
+    return this.#gates.get(id).update(image);
+  }
+
   #buildSubject(d, id, t, rawHands, rawFace) {
     const sm = this.#smoothersFor(id);
     const image = sm.image.smooth(applyMask(d.image, this.#regions), t);
-    const world = d.world ? sm.world.smooth(applyMask(this.#calibration.apply(d.world), this.#regions), t) : null;
+    const seen = this.#visibleFor(id, d.image);
+    const visible = image.map((p, i) => Boolean(p) && seen[i]);
+    const worldAll = d.world ? sm.world.smooth(applyMask(this.#calibration.apply(d.world), this.#regions), t) : null;
+    const world = worldAll ? worldAll.map((p, i) => (visible[i] ? p : null)) : null;
     const hands = rawHands
       ? { left: this.#buildHand(id, 'left', rawHands.left, t), right: this.#buildHand(id, 'right', rawHands.right, t) }
       : undefined;
-    return buildSubject({ id, image, world, angles: world ? jointAngles(world) : {}, hands, face: rawFace === undefined ? undefined : this.#buildFace(id, rawFace, t) });
+    return buildSubject({
+      id,
+      image,
+      world,
+      angles: world ? jointAngles(world) : {},
+      hands,
+      face: rawFace === undefined ? undefined : this.#buildFace(id, rawFace, t),
+      visible,
+      parts: visibleRegions(visible, ALL_REGIONS),
+    });
   }
 
   // ---- lifecycle ------------------------------------------------------------
@@ -354,4 +381,15 @@ class MotionTracker {
       frames: kept,
     };
   }
+}
+
+/** The frame as recorded: the 478-point face mesh is for live drawing only and is dropped. */
+function withoutMesh(frame) {
+  if (!frame.subjects.some((s) => s.face?.landmarks)) return frame;
+  const subjects = frame.subjects.map((s) => {
+    if (!s.face?.landmarks) return s;
+    const { landmarks, ...face } = s.face; // eslint-disable-line no-unused-vars
+    return { ...s, face };
+  });
+  return { ...frame, subjects };
 }

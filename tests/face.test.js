@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FACE_MESH_POINTS,
+  FACE_PARTS,
   assignFaces,
+  faceSummary,
+  groupBlendshapes,
   createSyntheticDetector,
   createSyntheticFaceDetector,
   createSyntheticHandDetector,
@@ -69,7 +73,7 @@ test('tracker: subject carries blendshapes, head pose and an anchor on the nose'
 
 test('tracker: faceLandmarks keeps the mesh', async () => {
   const f = (await make(1, { faceLandmarks: true }).tick(0)).subjects[0].face;
-  assert.equal(f.landmarks.length, 4);
+  assert.equal(f.landmarks.length, 478);
 });
 
 test('tracker: face model runs only with the face region and a face detector', async () => {
@@ -156,4 +160,18 @@ test('tracker: dispose and start reach the face detector', async () => {
   await t.start();
   t.dispose();
   assert.deepEqual(log, ['init', 'close']);
+});
+
+test('faceSummary: plain measures from blendshapes', () => {
+  const s = faceSummary({ jawOpen: 0.8, browInnerUp: 0.7, browOuterUpLeft: 0.7, browOuterUpRight: 0.7, eyeBlinkLeft: 0.1, eyeLookUpLeft: 0.6, eyeLookUpRight: 0.6 });
+  assert.equal(s.expression, 'surprised');
+  assert.ok(s.mouthOpen === 0.8 && s.gaze.y > 0.5 && s.eyeOpen.left > 0.85);
+  assert.equal(faceSummary({}).expression, 'neutral');
+  assert.equal(faceSummary({ mouthSmileLeft: 0.8, mouthSmileRight: 0.8 }).expression, 'smiling');
+  assert.deepEqual(Object.keys(groupBlendshapes({ jawOpen: 1, eyeBlinkLeft: 0, mouthSmileLeft: 0.2, foo: 1 }).eyes), ['eyeBlinkLeft']);
+});
+
+test('face mesh: the synthetic mesh has 478 points and every outline index exists', async () => {
+  const f = (await make(1, { faceLandmarks: true }).tick(0)).subjects[0].face;
+  for (const idx of Object.values(FACE_PARTS)) for (const k of idx) assert.ok(f.landmarks[k] && k < FACE_MESH_POINTS);
 });

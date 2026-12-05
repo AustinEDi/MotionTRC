@@ -3,14 +3,16 @@ export { ALL_REGIONS, REGIONS, applyMask, modelsNeeded, normalizeRegions } from 
 export { FRAME_SCHEMA, UNITS } from './frame.js';
 export { angleBetween, jointAngles, JOINTS } from './angles.js';
 export { Calibration } from './calibration.js';
+export { VisibilityGate, visibleRegions } from './visibility.js';
+export { FACE_PARTS, FACE_LOOPS, FACE_LINES, IRIS_CENTRES, FACE_MESH_POINTS } from './face-mesh.js';
 export { OneEuroFilter } from './filters.js';
-export { createMediaPipePoseDetector } from './detectors/mediapipe.js';
+export { createMediaPipePoseDetector, POSE_MODELS } from './detectors/mediapipe.js';
 export { createMediaPipeHandDetector } from './detectors/mediapipe-hands.js';
 export { createSyntheticHandDetector, syntheticHand } from './detectors/synthetic-hands.js';
 export { HAND_BONES, HAND_JOINTS, HAND_LANDMARK_COUNT, FINGERS, handAngles, assignHands } from './hands.js';
 export { createMediaPipeFaceDetector } from './detectors/mediapipe-face.js';
 export { createSyntheticFaceDetector, syntheticFaceState } from './detectors/synthetic-faces.js';
-export { FaceSmoother, assignFaces, headPoseFromMatrix, matrixFromHeadPose } from './face.js';
+export { FaceSmoother, assignFaces, faceSummary, groupBlendshapes, headPoseFromMatrix, matrixFromHeadPose } from './face.js';
 export { createSyntheticDetector, syntheticPeople, syntheticPose } from './detectors/synthetic.js';
 export { SubjectTracker, assign, bboxOf, iou, signature } from './subject-tracker.js';
 export { webcamSource, fileSource } from './sources.js';

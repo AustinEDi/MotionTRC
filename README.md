@@ -4,7 +4,7 @@ TRC is "track" without the a and k.
 
 Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
 
-**Status: step 6 of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
+**Status: step 6b of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
 
 ## Run it
 
@@ -193,6 +193,14 @@ toArduino(whole, robot, { fps: 25 });      // { code, warnings }: Servo.h sketch
 ```
 
 Step kinds for `buildProgram`: `home`, `wait`, `set` (joint, to), `gripper` (to 0 to 100), `moveTo` (target), `wave` (cycles, amplitude, joint). Mistakes throw readable errors. The default wave is sized to the servo's speed. Edited scripts keep a `history` list. Exporters never send anything to hardware: check the report first and test with the arm unloaded.
+
+## Accurate overlay, face detail and texture (step 6b)
+
+- **Visibility gate.** Pose models invent positions for legs or arms that are off screen. Each subject now has `visible` (a boolean per pose landmark) and `parts` (regions really in view). A landmark must score 0.6 to appear and falls below 0.4 to vanish (no flicker) and must be inside the image. Hidden points are `null` in `world` and in `angles`. Tune with `createTracker({ visibility: { on, off, margin, smoothing } })` or turn off with `visibility: false`.
+- **Face mesh.** `createTracker({ faceLandmarks: true })` keeps the 478-point mesh in live frames (never in recordings). `FACE_PARTS` names the outline, eyes, brows, lips, irises and nose bridge as landmark index lists. `faceSummary(blendshapes)` gives eye openness, blink, mouth open, smile, frown, brow raise and lower, gaze and a plain expression label; `groupBlendshapes` groups the 52 weights.
+- **Body model.** `createMediaPipePoseDetector({ quality: 'lite' | 'full' | 'heavy' })`.
+- **Texture** (demo, off by default). A 40 to 96 column dot "scan" sampled from a tiny copy of the video, drawn only near the visible body parts. It costs a few thousand pixel reads per frame. If the frame rate stays under 8 for 3 seconds it switches itself off.
+- **Demo.** Large camera view, only the data column scrolls, labels and angle tags on the video, and a Details page (performance, hidden landmarks, every angle, face measures, finger table, robot test).
 
 ## Privacy
 

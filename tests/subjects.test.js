@@ -179,7 +179,7 @@ test('detections with too few visible landmarks are ignored', () => {
 // ---- inside the tracker ---------------------------------------------------------------
 
 test('tracker: frames carry persistent ids sorted by number, plus enter events', async () => {
-  const tracker = createTracker({ detector: createSyntheticDetector({ people: 3 }), smoothing: false, ...manual() });
+  const tracker = createTracker({ detector: createSyntheticDetector({ people: 3 }), smoothing: false, visibility: false, ...manual() });
   const entered = [];
   tracker.on('subject-enter', (e) => entered.push(e.id));
   let ids = null;

@@ -96,3 +96,50 @@ export class FaceSmoother {
     return { blendshapes: out, head: h };
   }
 }
+
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const avg = (...v) => v.reduce((a, b) => a + b, 0) / v.length;
+
+/** The 52 blendshape names grouped by the part of the face they move. */
+export function groupBlendshapes(bs) {
+  const groups = { eyes: {}, brows: {}, jaw: {}, mouth: {}, cheeks: {}, nose: {} };
+  for (const [k, v] of Object.entries(bs ?? {})) {
+    const g = k.startsWith('eye') ? 'eyes' : k.startsWith('brow') ? 'brows' : k.startsWith('jaw') ? 'jaw' : k.startsWith('mouth') ? 'mouth' : k.startsWith('cheek') ? 'cheeks' : k.startsWith('nose') ? 'nose' : null;
+    if (g) groups[g][k] = v;
+  }
+  return groups;
+}
+
+/**
+ * Plain measures from the blendshapes, each 0 to 1 unless noted: eye openness, blink, mouth open,
+ * smile, frown, pucker, brow raise and lower, cheek puff, and gaze (-1 to 1; x is positive when the
+ * person looks to their own left, y positive when they look up). `expression` is a rough label for
+ * display, not an emotion reading.
+ */
+export function faceSummary(bs) {
+  const g = (k) => bs?.[k] ?? 0;
+  const out = {
+    eyeOpen: { left: clamp01(1 - g('eyeBlinkLeft')), right: clamp01(1 - g('eyeBlinkRight')) },
+    blink: Math.max(g('eyeBlinkLeft'), g('eyeBlinkRight')),
+    mouthOpen: g('jawOpen'),
+    smile: avg(g('mouthSmileLeft'), g('mouthSmileRight')),
+    frown: avg(g('mouthFrownLeft'), g('mouthFrownRight')),
+    pucker: Math.max(g('mouthPucker'), g('mouthFunnel')),
+    browRaise: avg(g('browInnerUp'), g('browOuterUpLeft'), g('browOuterUpRight')),
+    browDown: avg(g('browDownLeft'), g('browDownRight')),
+    cheekPuff: g('cheekPuff'),
+    gaze: {
+      x: Math.max(-1, Math.min(1, (g('eyeLookOutLeft') + g('eyeLookInRight') - g('eyeLookInLeft') - g('eyeLookOutRight')) / 2)),
+      y: Math.max(-1, Math.min(1, (g('eyeLookUpLeft') + g('eyeLookUpRight') - g('eyeLookDownLeft') - g('eyeLookDownRight')) / 2)),
+    },
+  };
+  out.expression =
+    out.blink > 0.6 ? 'blinking'
+      : out.mouthOpen > 0.4 && out.browRaise > 0.4 ? 'surprised'
+        : out.smile > 0.45 ? 'smiling'
+          : out.mouthOpen > 0.3 ? 'mouth open'
+            : out.frown > 0.4 ? 'frowning'
+              : out.browDown > 0.5 ? 'brows down'
+                : 'neutral';
+  return out;
+}

@@ -4,6 +4,8 @@ const browserGlobals = {
   URL: 'readonly', Blob: 'readonly', requestAnimationFrame: 'readonly',
   cancelAnimationFrame: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly',
   console: 'readonly', queueMicrotask: 'readonly', HTMLVideoElement: 'readonly',
+  history: 'readonly',
+  location: 'readonly',
 };
 
 export default [
