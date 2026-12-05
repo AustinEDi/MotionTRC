@@ -3,3 +3,6 @@ export { fk, solveIK, solveIKMulti, wristPoint, reachOf, homePose, positionJoint
 export { retarget, slowDown, openness, humanToRobot, SCRIPT_SCHEMA } from './retarget.js';
 export { checkScript, gravityTorques, selfCollision } from './checks.js';
 export { toUrdf } from './urdf.js';
+export { smoothScript, clampSpeed, trimScript, resampleScript, glide, concatScripts, loopScript, reverseScript, mirrorScript } from './refine.js';
+export { buildProgram, STEP_KINDS } from './moves.js';
+export { toCsv, toJointTrajectory, toRos2Node, toServoStream, toArduino, defaultServoMap } from './export.js';

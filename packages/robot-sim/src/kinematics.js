@@ -30,7 +30,7 @@ export function wristPoint(robot, q) {
   return w >= 0 ? f.joints[w].pos : f.tip;
 }
 
-export const homePose = (robot) => robot.joints.map((j) => clamp((j.limits[0] + j.limits[1]) / 2, j.limits[0], j.limits[1]));
+export const homePose = (robot) => robot.home ? [...robot.home] : robot.joints.map((j) => clamp((j.limits[0] + j.limits[1]) / 2, j.limits[0], j.limits[1]));
 
 /** Shoulder to wrist length with the arm straight (all angles zero). */
 export const reachOf = (robot) => norm(sub(wristPoint(robot, robot.joints.map(() => 0)), robot.anchor));

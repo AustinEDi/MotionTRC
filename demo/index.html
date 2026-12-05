@@ -47,6 +47,8 @@
   .dim { color: var(--dim); }
   #replay-slider { flex: 1 1 140px; min-width: 0; }
   #robot { margin-top: 14px; }
+  #robot input[type=number] { width: 4.8em; font: inherit; padding: 5px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+  #own-slider { flex: 1 1 140px; min-width: 0; }
   #robot-view { width: 100%; height: auto; max-width: 100%; aspect-ratio: 3 / 2; background: var(--stage); border-radius: 8px; margin-top: 10px; touch-action: none; cursor: grab; display: block; }
   .inline { display: inline-flex; gap: 6px; align-items: center; }
   .verdict { font-weight: 600; margin: 10px 0 4px; }
@@ -65,7 +67,7 @@
 </head>
 <body>
 <main>
-  <h1>MotionTRC <small>Step 5: robot arm test. Everything runs on this device. Nothing is uploaded.</small></h1>
+  <h1>MotionTRC <small>Step 6: refine and export. Everything runs on this device. Nothing is uploaded.</small></h1>
 
   <section class="panel">
     <div class="stage mirror" id="stage">
@@ -102,6 +104,40 @@
       </div>
       <canvas id="robot-view" width="480" height="320" aria-label="3D view of the robot arm. Drag to rotate."></canvas>
       <div id="robot-report"></div>
+      <div id="own-player" hidden>
+        <div class="controls"><button id="own-play">Play</button><input id="own-slider" type="range" min="0" max="0" value="0" aria-label="Robot script position"><span id="own-time" class="dim"></span></div>
+      </div>
+      <div id="refine" hidden>
+        <h2>Refine</h2>
+        <div class="controls">
+          <button data-refine="smooth">Smooth</button>
+          <button data-refine="clamp">Limit speed</button>
+          <button data-refine="mirror">Mirror</button>
+          <button data-refine="reverse">Reverse</button>
+          <button data-refine="trim">Trim to here</button>
+          <button data-refine="loop">Loop ×2</button>
+          <button id="refine-undo" disabled>Undo</button>
+        </div>
+        <h2>Add a movement</h2>
+        <div class="controls">
+          <select id="add-kind" aria-label="Movement">
+            <option value="home">Go home</option><option value="wave">Wave</option><option value="gripper-open">Open gripper</option>
+            <option value="gripper-close">Close gripper</option><option value="wait">Wait 1 s</option><option value="moveTo">Move wrist to point</option>
+          </select>
+          <input id="add-seconds" type="number" min="0.2" max="20" step="0.1" value="2" aria-label="Seconds">s
+          <button id="add-append">Add at end</button>
+        </div>
+        <div class="controls" id="add-point" hidden>
+          x <input id="add-x" type="number" step="0.01" value="0.2"> y <input id="add-y" type="number" step="0.01" value="0" > z <input id="add-z" type="number" step="0.01" value="0.18"> m
+        </div>
+        <h2>Export</h2>
+        <div class="controls">
+          <button data-export="csv">CSV</button>
+          <button data-export="ros2">ROS 2 (json + py)</button>
+          <button data-export="arduino">Arduino sketch</button>
+          <button data-export="servo">Servo stream</button>
+        </div>
+      </div>
       <div class="controls" id="robot-actions" hidden>
         <button id="robot-slow" hidden>Slow to fit speed</button>
         <button id="robot-dl-script">Download script</button>

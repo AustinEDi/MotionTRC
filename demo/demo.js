@@ -13,7 +13,11 @@ import {
   webcamSource,
 } from '../packages/motion-tracker/src/index.js';
 
-import { PRESETS, checkScript, fk, getPreset, normalizeRobot, presetNames, retarget, slowDown, toUrdf } from '../packages/robot-sim/src/index.js';
+import {
+  PRESETS, buildProgram, checkScript, clampSpeed, concatScripts, fk, getPreset, loopScript, mirrorScript, normalizeRobot,
+  presetNames, retarget, reverseScript, slowDown, smoothScript, toArduino, toCsv, toJointTrajectory, toRos2Node,
+  toServoStream, toUrdf, trimScript,
+} from '../packages/robot-sim/src/index.js';
 import { fromFrames, parse, serialize, summary } from '../packages/motion-format/src/index.js';
 
 const $ = (id) => document.getElementById(id);
@@ -464,27 +468,32 @@ function drawRobot(i) {
   line([0, 0, 0], [0, 0.12, 0], '#2da44e', 2); // left
   if (!robotState) return;
   const { robot, script, trace } = robotState;
-  const k = Math.max(0, Math.min(script.frames.length - 1, robotState.map(i)));
+  const own = !trace;
+  const k = Math.max(0, Math.min(script.frames.length - 1, own ? i : robotState.map(i)));
   const q = script.frames[k].q;
-  const t = trace[k];
-  line(t.ghost[0], t.ghost[1], 'rgba(200,200,210,0.55)', 7);
-  line(t.ghost[1], t.ghost[2], 'rgba(200,200,210,0.55)', 7);
+  const t = own ? null : trace[k];
+  if (t) {
+    line(t.ghost[0], t.ghost[1], 'rgba(200,200,210,0.55)', 7);
+    line(t.ghost[1], t.ghost[2], 'rgba(200,200,210,0.55)', 7);
+  }
   const pts = fk(robot, q).points;
   for (let s = 0; s < pts.length - 1; s += 1) line(pts[s], pts[s + 1], accent, 8);
   pts.forEach((p, s) => dot(p, s === pts.length - 1 ? bone : '#ffffff', s === pts.length - 1 ? 6 : 4));
-  const [tx, ty] = project(t.target);
-  rctx.strokeStyle = '#d1242f';
-  rctx.lineWidth = 2;
-  rctx.strokeRect(tx - 5, ty - 5, 10, 10);
+  if (t) {
+    const [tx, ty] = project(t.target);
+    rctx.strokeStyle = '#d1242f';
+    rctx.lineWidth = 2;
+    rctx.strokeRect(tx - 5, ty - 5, 10, 10);
+  }
   const f = script.frames[k];
   rctx.fillStyle = '#d8dee9'; // the stage is dark in both themes
   rctx.font = '12px system-ui, sans-serif';
-  rctx.fillText(`t ${f.t.toFixed(2)} s   error ${(f.err * 100).toFixed(1)} cm${f.gripper === null ? '' : `   gripper ${Math.round(f.gripper)}%`}`, 8, 16);
+  rctx.fillText(`t ${f.t.toFixed(2)} s${own ? '' : `   error ${(f.err * 100).toFixed(1)} cm`}${f.gripper === null ? '' : `   gripper ${Math.round(f.gripper)}%`}`, 8, 16);
   rctx.fillText(robot.joints.map((j, n) => `${j.name.replace(/_/g, ' ')} ${Math.round(q[n])}`).join('  ·  '), 8, rc.height - 8);
 }
 
 function showRobotFrame(i) {
-  if (robotState) drawRobot(i);
+  if (robotState && robotState.trace) drawRobot(i);
 }
 
 function renderReport() {
@@ -517,6 +526,8 @@ function runRobot() {
     };
     robotState = { robot, script, trace, map, payload: Number($('robot-payload').value) };
     robotState.report = checkScript(script, robot, { payloadKg: robotState.payload });
+    robotState.history = [];
+    $('own-player').hidden = true;
   } catch (err) {
     robotState = null;
     $('robot-report').innerHTML = `<p class="verdict fail">${err.message}</p>`;
@@ -525,6 +536,8 @@ function runRobot() {
     return;
   }
   renderReport();
+  $('refine').hidden = false;
+  $('refine-undo').disabled = true;
   drawRobot(replay.i);
 }
 
@@ -532,9 +545,148 @@ $('robot-run').addEventListener('click', runRobot);
 $('robot-scale').addEventListener('input', () => { $('robot-scale-val').textContent = `${$('robot-scale').value}%`; });
 $('robot-slow').addEventListener('click', () => {
   if (!robotState) return;
-  robotState.script = slowDown(robotState.script, robotState.report.stats.slowdownNeeded);
-  robotState.report = checkScript(robotState.script, robotState.robot, { payloadKg: robotState.payload });
+  applyScript(slowDown(robotState.script, robotState.report.stats.slowdownNeeded), 'slow down');
+});
+
+// ---- refine, add movements, export --------------------------------------------------------
+let ownRaf = 0;
+
+function stopOwn() {
+  if (ownRaf) cancelAnimationFrame(ownRaf);
+  ownRaf = 0;
+  $('own-play').textContent = 'Play';
+}
+
+function showOwn(i) {
+  const s = robotState.script;
+  $('own-slider').value = String(i);
+  $('own-time').textContent = `${s.frames[i].t.toFixed(2)} s / ${s.durationS.toFixed(2)} s`;
+  drawRobot(i);
+}
+
+/** Make a new script current: re-check it, switch the robot view to its own player. */
+function applyScript(script, label) {
+  const st = robotState;
+  st.history.push({ script: st.script, trace: st.trace, label });
+  st.script = script;
+  st.trace = null; // the human ghost no longer lines up once the script is edited
+  st.report = checkScript(script, st.robot, { payloadKg: st.payload });
+  stopOwn();
   renderReport();
+  $('own-player').hidden = false;
+  $('own-slider').max = String(script.frames.length - 1);
+  $('refine-undo').disabled = false;
+  showOwn(0);
+}
+
+function note(text) {
+  $('robot-report').insertAdjacentHTML('afterbegin', `<p class="note">${text}</p>`);
+}
+
+function playOwn() {
+  const s = robotState.script;
+  const start = Number($('own-slider').value) >= s.frames.length - 1 ? 0 : Number($('own-slider').value);
+  const base = performance.now() - s.frames[start].t * 1000;
+  $('own-play').textContent = 'Pause';
+  const step = () => {
+    const t = (performance.now() - base) / 1000;
+    let i = Number($('own-slider').value);
+    while (i < s.frames.length - 1 && s.frames[i + 1].t <= t) i += 1;
+    showOwn(i);
+    if (i >= s.frames.length - 1) {
+      stopOwn();
+      return;
+    }
+    ownRaf = requestAnimationFrame(step);
+  };
+  ownRaf = requestAnimationFrame(step);
+}
+
+$('own-play').addEventListener('click', () => {
+  if (!robotState || robotState.trace) return;
+  if (ownRaf) stopOwn();
+  else playOwn();
+});
+$('own-slider').addEventListener('input', (e) => {
+  if (!robotState) return;
+  stopOwn();
+  showOwn(Number(e.target.value));
+});
+
+document.querySelector('#refine').addEventListener('click', (e) => {
+  const kind = e.target?.dataset?.refine;
+  if (!kind || !robotState) return;
+  const { script, robot } = robotState;
+  const here = robotState.trace ? robotState.map(replay.i) : Number($('own-slider').value);
+  try {
+    if (kind === 'smooth') applyScript(smoothScript(script, robot), 'smooth');
+    else if (kind === 'clamp') applyScript(clampSpeed(script, robot), 'limit speed');
+    else if (kind === 'mirror') applyScript(mirrorScript(script, robot), 'mirror');
+    else if (kind === 'reverse') applyScript(reverseScript(script), 'reverse');
+    else if (kind === 'loop') applyScript(loopScript(script, robot, 2), 'loop');
+    else if (kind === 'trim') applyScript(trimScript(script, { fromS: script.frames[here].t }), 'trim');
+  } catch (err) {
+    note(err.message);
+  }
+});
+
+$('refine-undo').addEventListener('click', () => {
+  const st = robotState;
+  const prev = st?.history.pop();
+  if (!prev) return;
+  stopOwn();
+  st.script = prev.script;
+  st.trace = prev.trace;
+  st.report = checkScript(st.script, st.robot, { payloadKg: st.payload });
+  renderReport();
+  $('refine-undo').disabled = st.history.length === 0;
+  if (st.trace) {
+    $('own-player').hidden = true;
+    drawRobot(replay.i);
+  } else {
+    $('own-slider').max = String(st.script.frames.length - 1);
+    showOwn(0);
+  }
+});
+
+$('add-kind').addEventListener('change', () => { $('add-point').hidden = $('add-kind').value !== 'moveTo'; });
+$('add-append').addEventListener('click', () => {
+  if (!robotState) return;
+  const { script, robot } = robotState;
+  const kind = $('add-kind').value;
+  const seconds = Number($('add-seconds').value) || 2;
+  const steps = {
+    home: [{ do: 'home', seconds }],
+    wave: [{ do: 'wave', cycles: Math.max(1, Math.round(seconds)) }],
+    'gripper-open': [{ do: 'gripper', to: 100, seconds }],
+    'gripper-close': [{ do: 'gripper', to: 0, seconds }],
+    wait: [{ do: 'wait', seconds: 1 }],
+    moveTo: [{ do: 'moveTo', target: [Number($('add-x').value), Number($('add-y').value), Number($('add-z').value)], seconds }],
+  }[kind];
+  try {
+    const last = script.frames[script.frames.length - 1];
+    const extra = buildProgram(robot, steps, { start: { q: last.q, gripper: last.gripper } });
+    applyScript(concatScripts([script, extra], robot), `add ${kind}`);
+  } catch (err) {
+    note(err.message);
+  }
+});
+
+document.querySelector('#refine').addEventListener('click', (e) => {
+  const kind = e.target?.dataset?.export;
+  if (!kind || !robotState) return;
+  const { script, robot } = robotState;
+  const n = robot.name;
+  if (kind === 'csv') download(`${n}.csv`, toCsv(script, robot));
+  else if (kind === 'ros2') {
+    download(`${n}.trajectory.json`, JSON.stringify(toJointTrajectory(script, robot)));
+    setTimeout(() => download('play_trajectory.py', toRos2Node({ file: `${n}.trajectory.json` })), 400);
+  } else if (kind === 'servo') download(`${n}.servo.jsonl`, toServoStream(script, robot));
+  else if (kind === 'arduino') {
+    const { code, warnings } = toArduino(script, robot);
+    download(`${n}.ino`, code);
+    note(warnings.length ? `Arduino sketch saved. ${warnings.join(' ')}` : 'Arduino sketch saved. Angles are whole degrees, 90 is joint zero.');
+  }
 });
 $('robot-dl-script').addEventListener('click', () => robotState && download(`${robotState.robot.name}.script.json`, JSON.stringify(robotState.script)));
 $('robot-dl-urdf').addEventListener('click', () => robotState && download(`${robotState.robot.name}.urdf`, toUrdf(robotState.robot)));

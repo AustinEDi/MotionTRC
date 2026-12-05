@@ -1,13 +1,15 @@
 # MotionTRC
 
+TRC is "track" without the a and k.
+
 Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
 
-**Status: step 5 of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, feasibility checks, URDF) and a demo page that records, replays and tests a motion on a virtual arm. Everything runs in the browser. Nothing is uploaded.
+**Status: step 6 of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
 
 ## Run it
 
 ```bash
-node --test                 # 100 tests, no install needed
+node --test                 # 119 tests, no install needed
 npx eslint .                # lint
 python3 -m http.server 8080 # then open http://localhost:8080/demo/ in Chrome
 ```
@@ -165,6 +167,32 @@ const urdf = toUrdf(robot);                                     // ROS 2, RViz, 
 Robots are plain data (`robot-spec/1`): each joint has an origin, axis, limits, speed, torque and role, each link a mass and radius. The arm stands straight up at all angles 0. The checks are static estimates (gravity torque, speed from frame differences, capsule collision), good for ruling a design in or out, not a replacement for testing the real servos.
 
 `motion-script/1` is the robot-agnostic output: joint names, then frames of `{ t, q (deg), gripper (0 to 100 or null), err (m) }`.
+
+### Refine, add movements, export (step 6)
+
+```js
+import { smoothScript, clampSpeed, trimScript, mirrorScript, reverseScript, loopScript, concatScripts,
+         buildProgram, toCsv, toJointTrajectory, toRos2Node, toServoStream, toArduino } from './packages/robot-sim/src/index.js';
+
+const clean = smoothScript(script, robot, { windowS: 0.2 });   // zero-lag smoothing, limits kept
+const legal = clampSpeed(clean, robot);                        // every joint obeys its speed limit
+const other = mirrorScript(legal, robot);                      // the same motion for a mirrored arm
+
+const extra = buildProgram(robot, [
+  { do: 'moveTo', target: [0.2, 0.05, 0.2], seconds: 3 },      // wrist in a straight line (m, base frame)
+  { do: 'gripper', to: 0, seconds: 0.5 },
+  { do: 'wave', cycles: 3 },
+  { do: 'home', seconds: 1.5 },
+], { start: { q: last.q, gripper: last.gripper } });
+const whole = concatScripts([legal, extra], robot);            // adds a slow-enough transition at the seam
+
+toCsv(whole, robot);                       // spreadsheet
+toJointTrajectory(whole, robot);           // ROS 2 JointTrajectory as JSON, with toRos2Node() for a player script
+toServoStream(whole, robot);               // JSON lines of servo ticks for a serial bus (Feetech/STS style, editable map)
+toArduino(whole, robot, { fps: 25 });      // { code, warnings }: Servo.h sketch, angles in whole degrees, 90 = zero
+```
+
+Step kinds for `buildProgram`: `home`, `wait`, `set` (joint, to), `gripper` (to 0 to 100), `moveTo` (target), `wave` (cycles, amplitude, joint). Mistakes throw readable errors. The default wave is sized to the servo's speed. Edited scripts keep a `history` list. Exporters never send anything to hardware: check the report first and test with the arm unloaded.
 
 ## Privacy
 

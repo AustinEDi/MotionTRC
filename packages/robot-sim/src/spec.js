@@ -11,6 +11,7 @@ export const ROLES = Object.freeze(['position', 'wrist_flex', 'wrist_roll']);
  * to the next joint, radius m for collision). `tool` is the tip offset in the last joint's frame.
  * `anchor` is the shoulder point (base frame) that the human shoulder is mapped onto.
  * `comfort` is a base-frame point that is easy to reach, used to centre a motion.
+ * `home` (optional, degrees per joint) is the ready pose, away from the straight-up singularity.
  */
 export const PRESETS = Object.freeze({
   'so-arm-like': {
@@ -35,6 +36,7 @@ export const PRESETS = Object.freeze({
     gripper: { name: 'gripper', limits: [0, 100], unit: 'percent open' },
     anchor: [0, 0, 0.095],
     comfort: [0.17, 0, 0.17],
+    home: [0, 40, 60, 0, 0],
   },
   'arm-3dof': {
     schema: ROBOT_SCHEMA,
@@ -54,6 +56,7 @@ export const PRESETS = Object.freeze({
     gripper: null,
     anchor: [0, 0, 0.09],
     comfort: [0.15, 0, 0.12],
+    home: [0, 40, 60],
   },
 });
 
@@ -97,6 +100,7 @@ export function validateRobot(r) {
   if (!vec3(r.tool)) errors.push('tool must be 3 numbers');
   if (!vec3(r.anchor)) errors.push('anchor must be 3 numbers');
   if (!vec3(r.comfort)) errors.push('comfort must be 3 numbers');
+  if (r.home !== undefined && (!Array.isArray(r.home) || r.home.length !== r.joints.length || r.home.some((v, i) => !(v >= r.joints[i].limits[0] && v <= r.joints[i].limits[1])))) errors.push('home must give one angle per joint, inside the limits');
   return { ok: errors.length === 0, errors };
 }
 
