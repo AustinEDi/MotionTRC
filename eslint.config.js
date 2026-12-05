@@ -6,6 +6,7 @@ const browserGlobals = {
   console: 'readonly', queueMicrotask: 'readonly', HTMLVideoElement: 'readonly',
   history: 'readonly',
   location: 'readonly',
+  TextEncoder: 'readonly',
 };
 
 export default [

@@ -98,7 +98,7 @@
 <body>
 <header>
   <h1>MotionTRC</h1>
-  <small>Step 6b: accurate overlay, face detail, details page. Everything runs on this device. Nothing is uploaded.</small>
+  <small>Step 7: objects and the reference library. Everything runs on this device. Nothing is uploaded.</small>
   <nav aria-label="Pages"><button id="tab-live" aria-pressed="true">Live</button><button id="tab-details" aria-pressed="false">Details</button></nav>
 </header>
 
@@ -143,10 +143,14 @@
         <label><input type="checkbox" id="opt-mesh" checked> Face mesh</label>
         <label><input type="checkbox" id="opt-tex"> Texture</label>
         <label><input type="checkbox" id="opt-scan"> Dim camera</label>
+        <label><input type="checkbox" id="opt-boxes" checked> Object boxes</label>
       </div>
       <div class="opts" style="margin-top:8px">
         <label>Texture detail <select id="tex-detail"><option value="40">Low</option><option value="64" selected>Medium</option><option value="96">High</option></select></label>
         <label>Body model <select id="pose-quality"><option value="lite">Lite (fast)</option><option value="full">Full (accurate)</option></select></label>
+      </div>
+      <div class="opts" style="margin-top:8px">
+        <label><input type="checkbox" id="opt-objects"> Track objects (4.5 MB model, set before Start)</label>
       </div>
       <p class="note" id="low-power"></p>
     </div>
@@ -163,6 +167,23 @@
     <div class="card"><h2>Performance</h2><div class="kv" id="perf"></div></div>
     <div class="card"><h2 id="body-title">Body</h2><div id="body-parts"></div><div class="kv" id="body-kv"></div></div>
     <div class="card"><h2 id="angles-title">Joint angles (deg)</h2><table><tbody id="angles"></tbody></table></div>
+    <div class="card" id="objects-panel">
+      <h2>Objects in view</h2>
+      <div id="objects-list"><span class="dim">Object tracking is off. Tick "Track objects" on the Live page before pressing Start.</span></div>
+    </div>
+    <div class="card" id="library-panel">
+      <h2>Reference library</h2>
+      <p class="note" style="margin:0 0 8px">Numbers only: what was seen, how big, how often held. No pictures are kept unless you tick the option below.</p>
+      <div id="library-table"><span class="dim">Nothing seen yet.</span></div>
+      <div class="opts" style="margin:8px 0"><label><input type="checkbox" id="opt-images"> Keep camera pictures for the dataset (they show people; keep private)</label></div>
+      <div class="controls">
+        <button id="lib-zip">Dataset (COCO + YOLO zip)</button>
+        <button id="lib-coco">COCO json</button>
+        <button id="lib-json">Library json</button>
+        <button id="lib-clear">Clear</button>
+      </div>
+      <p class="note" id="lib-note"></p>
+    </div>
     <div class="card" id="face-panel" hidden>
       <h2>Face</h2>
       <p id="face-head" class="row"></p>

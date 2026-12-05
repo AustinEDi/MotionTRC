@@ -1,3 +1,4 @@
+import { ObjectTracker, assignHolders } from './objects.js';
 import { VisibilityGate, visibleRegions } from './visibility.js';
 import { Emitter } from './emitter.js';
 import { ALL_REGIONS, applyMask, modelsNeeded, normalizeRegions } from './regions.js';
@@ -32,15 +33,21 @@ const defaultCancel = (h) =>
  * visibility: { on, off, margin, smoothing } for the gate that hides landmarks that are off screen or
  *   hidden (see VisibilityGate), or false to turn it off. Subjects carry `visible` (a boolean per pose
  *   landmark) and `parts` (the regions in view); hidden points are null in `world` and in the angles.
+ * objectDetector: optional { detect(input, tsMs) -> [{ label, score, box: {x,y,w,h} }] } (0..1, top-left
+ *   origin). It runs on every `objects.every`th frame and frames then carry `objects`: [{ id, label,
+ *   score, box, heldBy: null | { subject, hand } }] with persistent anonymous ids ("object_1").
+ *   objects: { every, minScore, ignore, minHits, maxAgeS } (see ObjectTracker).
  * subjects: options for the person tracker { minHits, maxAgeS, maxCost, sigWeight }.
  *
  * Events: 'frame' (motion-frame/1), 'status', 'regions', 'calibration', 'selected',
- * 'subject-enter' and 'subject-exit' ({ id, t }), 'ended', 'error'.
+ * 'subject-enter' and 'subject-exit' ({ id, t }), 'object-enter' ({ id, label, t }) and 'object-exit', 'ended', 'error'.
  */
 export function createTracker({
   detector,
   handDetector = null,
   faceDetector = null,
+  objectDetector = null,
+  objects = {},
   faceLandmarks = false,
   visibility = {},
   source = null,
@@ -54,13 +61,18 @@ export function createTracker({
   if (!detector || typeof detector.detect !== 'function') {
     throw new TypeError('createTracker needs a detector with a detect() method');
   }
-  return new MotionTracker({ detector, handDetector, faceDetector, faceLandmarks, visibility, source, regions, smoothing, subjects, calibration, schedule, cancel });
+  return new MotionTracker({ detector, handDetector, faceDetector, objectDetector, objects, faceLandmarks, visibility, source, regions, smoothing, subjects, calibration, schedule, cancel });
 }
 
 class MotionTracker {
   #detector;
   #handDetector;
   #faceDetector;
+  #objectDetector;
+  #objectTracker;
+  #objectEvery = 1;
+  #objectTick = 0;
+  #lastObjects = [];
   #faceLandmarks;
   #visibility;
   #gates = new Map();
@@ -85,12 +97,17 @@ class MotionTracker {
   #subjects;
   #selected = null;
 
-  constructor({ detector, handDetector, faceDetector, faceLandmarks, visibility, source, regions, smoothing, subjects, calibration, schedule, cancel }) {
+  constructor({ detector, handDetector, faceDetector, objectDetector, objects, faceLandmarks, visibility, source, regions, smoothing, subjects, calibration, schedule, cancel }) {
     this.#subjects = new SubjectTracker(subjects);
     this.#detector = detector;
     this.#handDetector = handDetector;
     this.#faceDetector = faceDetector;
     this.#faceLandmarks = faceLandmarks;
+    this.#objectDetector = objectDetector;
+    if (objectDetector) {
+      this.#objectTracker = new ObjectTracker(objects);
+      this.#objectEvery = this.#objectTracker.options.every;
+    }
     this.#visibility = visibility;
     this.#source = source;
     this.#regions = normalizeRegions(regions);
@@ -193,12 +210,29 @@ class MotionTracker {
     }
     for (const id of entered) this.#emitter.emit('subject-enter', { id, t });
     for (const id of exited) this.#emitter.emit('subject-exit', { id, t });
-    const frame = buildFrame({ index: this.#index, t, regions: this.#regions, subjects, selected: this.#selected });
+    let objects;
+    if (this.#objectDetector) {
+      objects = await this.#trackObjects(input, tsMs, t);
+      assignHolders(objects, subjects);
+    }
+    const frame = buildFrame({ index: this.#index, t, regions: this.#regions, subjects, selected: this.#selected, objects });
     this.#index += 1;
     this.#latest = frame;
     this.#recorded?.push(withoutMesh(frame));
     this.#emitter.emit('frame', frame);
     return frame;
+  }
+
+  async #trackObjects(input, tsMs, t) {
+    // The object model is the heaviest, so it runs on some frames only; the others reuse its result.
+    if (this.#objectTick % this.#objectEvery === 0) {
+      const { objects, entered, exited } = this.#objectTracker.update(await this.#objectDetector.detect(input, tsMs), t);
+      this.#lastObjects = objects;
+      for (const id of entered) this.#emitter.emit('object-enter', { id, label: objects.find((o) => o.id === id)?.label ?? null, t });
+      for (const id of exited) this.#emitter.emit('object-exit', { id, t });
+    }
+    this.#objectTick += 1;
+    return this.#lastObjects.map((o) => ({ ...o, box: { ...o.box }, heldBy: null }));
   }
 
   async #detectHands(people, input, tsMs) {
@@ -285,6 +319,7 @@ class MotionTracker {
       await this.#detector.init?.();
       await this.#handDetector?.init?.();
       await this.#faceDetector?.init?.();
+      await this.#objectDetector?.init?.();
       await this.#source?.start?.();
     } catch (err) {
       this.#fail(err);
@@ -309,6 +344,7 @@ class MotionTracker {
     this.stop();
     this.#detector.close?.();
     this.#handDetector?.close?.();
+    this.#objectDetector?.close?.();
     this.#faceDetector?.close?.();
   }
 

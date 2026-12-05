@@ -16,3 +16,6 @@ export { FaceSmoother, assignFaces, faceSummary, groupBlendshapes, headPoseFromM
 export { createSyntheticDetector, syntheticPeople, syntheticPose } from './detectors/synthetic.js';
 export { SubjectTracker, assign, bboxOf, iou, signature } from './subject-tracker.js';
 export { webcamSource, fileSource } from './sources.js';
+export { COCO_LABELS, ObjectTracker, assignHolders, boxIou, resolveObjectOptions } from './objects.js';
+export { createMediaPipeObjectDetector } from './detectors/mediapipe-objects.js';
+export { createSyntheticObjectDetector } from './detectors/synthetic-objects.js';

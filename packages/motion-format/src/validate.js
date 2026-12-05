@@ -52,6 +52,10 @@ export function validateMotionFile(file) {
       if (f.face.head !== null && !(isNum(f.face.head?.yaw) && isNum(f.face.head?.pitch) && isNum(f.face.head?.roll))) err(`${at}: face.head needs yaw, pitch and roll`);
       if (!isNum(f.face.anchor?.x) || !isNum(f.face.anchor?.y)) err(`${at}: face.anchor needs x and y`);
     }
+    if (f.objects !== undefined) {
+      const okBox = (b) => b && isNum(b.x) && isNum(b.y) && isNum(b.w) && isNum(b.h);
+      if (!Array.isArray(f.objects) || !f.objects.every((o) => typeof o.id === 'string' && typeof o.label === 'string' && okBox(o.box))) err(`${at}: objects need an id, a label and a box`);
+    }
   });
   return { ok: errors.length === 0, errors };
 }

@@ -55,6 +55,19 @@ function buildHand(h) {
 }
 
 /** The versioned frame every consumer of the tracker API receives. */
-export function buildFrame({ index, t, regions, subjects, selected = null }) {
-  return { schema: FRAME_SCHEMA, index, t: round(t, 4), units: UNITS, regions: [...regions], selected, subjects };
+export function buildFrame({ index, t, regions, subjects, selected = null, objects }) {
+  const frame = { schema: FRAME_SCHEMA, index, t: round(t, 4), units: UNITS, regions: [...regions], selected, subjects };
+  if (objects) frame.objects = objects.map(buildObject);
+  return frame;
+}
+
+/** One tracked object: anonymous id, class label, score and a 0..1 box with a top-left origin. */
+function buildObject(o) {
+  return {
+    id: o.id,
+    label: o.label,
+    score: round(o.score, 3),
+    box: { x: round(o.box.x, 4), y: round(o.box.y, 4), w: round(o.box.w, 4), h: round(o.box.h, 4) },
+    heldBy: o.heldBy ? { subject: o.heldBy.subject, hand: o.heldBy.hand } : null,
+  };
 }

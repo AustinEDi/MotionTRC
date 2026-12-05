@@ -4,7 +4,7 @@ TRC is "track" without the a and k.
 
 Browser app that turns human motion into robot motion scripts, tests them on a virtual robot, then exports them for a real build.
 
-**Status: step 6b of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
+**Status: step 7 of 8.** `motion-tracker` (anonymous subject ids, hands, face layer), `motion-format` (versioned motion files), `robot-sim` (robot arm model, retargeting, checks, refine tools, movement builder, exporters, URDF) and a demo page that records, replays, tests and exports a motion. Everything runs in the browser. Nothing is uploaded.
 
 ## Run it
 
@@ -202,6 +202,13 @@ Step kinds for `buildProgram`: `home`, `wait`, `set` (joint, to), `gripper` (to 
 - **Texture** (demo, off by default). A 40 to 96 column dot "scan" sampled from a tiny copy of the video, drawn only near the visible body parts. It costs a few thousand pixel reads per frame. If the frame rate stays under 8 for 3 seconds it switches itself off.
 - **Demo.** Large camera view, only the data column scrolls, labels and angle tags on the video, and a Details page (performance, hidden landmarks, every angle, face measures, finger table, robot test).
 
+## Objects and the reference library (step 7)
+
+- **Object tracking.** `createTracker({ objectDetector: createMediaPipeObjectDetector() })` (EfficientDet-Lite0, about 4.5 MB, 80 COCO classes) adds `objects` to every frame: `{ id, label, score, box: {x,y,w,h}, heldBy }`. Ids are anonymous and never reused (`object_1`). Same-class objects keep their own ids while crossing. The model runs on every 3rd frame by default (`objects: { every, minScore, ignore, minHits, maxAgeS }`); people are ignored because the pose model tracks them. `heldBy` is `{ subject, hand }` when a hand (or the pose wrist) is inside the object's box. Events: `object-enter`, `object-exit`. Without an object detector frames have no `objects` key. `createSyntheticObjectDetector()` needs no camera.
+- **Motion files** keep each frame's `objects` (validated, and snapped to the nearer frame when resampled).
+- **reference-library package.** `new ReferenceLibrary().observe(frame)` keeps numbers only: per class how often it was seen, how many objects, how often held, typical size. It also keeps a capped list of thinned samples. `toCoco(samples, {width, height})`, `toYolo(samples)` and `toDatasetZip(samples, {images})` export COCO json, YOLO label files, `classes.txt`, `data.yaml` and a README in one zip written by a small built-in zip writer. Pictures are included only if you pass them in; the demo does that only when you tick the option, because they show people.
+- **Demo.** Tick "Track objects" before Start. Object boxes appear on the video (dashed when nobody holds them, in the person's colour when held), the Details page lists them and the library table, with export buttons.
+
 ## Privacy
 
 IDs are anonymous. Recordings stay on the device unless you export them. `.gitignore` excludes `*.motion.json` and `recordings/`, so people's movements are not committed to this public repo.
@@ -211,7 +218,8 @@ IDs are anonymous. Recordings stay on the device unless you export them. `.gitig
 ```
 packages/motion-tracker/   engine + API
 packages/motion-format/    motion-file/1: create, validate, select, resample, io
-packages/robot-sim/        robot-spec/1, kinematics, retarget, checks, URDF (this step)
+packages/robot-sim/        robot-spec/1, kinematics, retarget, checks, URDF
+packages/reference-library/ object library, COCO and YOLO export, zip writer
 demo/                      demo page
 tests/                     node --test
 ```
@@ -222,9 +230,9 @@ tests/                     node --test
 2. Subject tracker with persistent anonymous ids and hands (done)
 3. Face layer (done)
 4. Motion file format and body-region selection (done)
-5. Robot arm model, retargeting, feasibility checks, 3D view (this step)
-6. Refine scripts, add movements, export to a real build (servo stream, ROS 2, Arduino), optional Python bridge
-7. Object tracking and reference library
+5. Robot arm model, retargeting, feasibility checks, 3D view (done)
+6. Refine scripts, add movements, export to a real build (servo stream, ROS 2, Arduino) (done)
+7. Object tracking and reference library (done)
 8. Design advisor, then legs and balance
 
 ## Licence

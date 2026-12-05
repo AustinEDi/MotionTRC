@@ -73,7 +73,8 @@ export function resample(file, fps, { maxGapS = 0.25 } = {}) {
       { image: b.image, world: b.world, angles: b.angles, ...(b.hands !== undefined && { hands: b.hands }), ...(b.face !== undefined && { face: b.face }) },
       u,
     );
-    frames.push({ t: Math.round((t - t0) * 1e4) / 1e4, ...f });
+    const near = u < 0.5 ? a : b; // objects cannot be blended, so they snap to the nearer frame
+    frames.push({ t: Math.round((t - t0) * 1e4) / 1e4, ...f, ...(near.objects !== undefined && { objects: near.objects }) });
   }
   return { ...file, ...summaryOf(frames, file), fps };
 }

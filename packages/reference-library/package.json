@@ -1,0 +1,9 @@
+{
+  "name": "reference-library",
+  "version": "0.1.0",
+  "description": "Anonymous object reference library with COCO and YOLO export. No build step.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": "./src/index.js",
+  "license": "MIT"
+}

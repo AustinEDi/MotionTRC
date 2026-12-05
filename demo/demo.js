@@ -4,6 +4,8 @@ import {
   HAND_BONES,
   createMediaPipeFaceDetector,
   createMediaPipeHandDetector,
+  createMediaPipeObjectDetector,
+  createSyntheticObjectDetector,
   createMediaPipePoseDetector,
   createSyntheticDetector,
   createSyntheticFaceDetector,
@@ -24,6 +26,7 @@ import {
   toServoStream, toUrdf, trimScript,
 } from '../packages/robot-sim/src/index.js';
 import { fromFrames, parse, serialize, summary } from '../packages/motion-format/src/index.js';
+import { ReferenceLibrary, toCoco, toDatasetZip } from '../packages/reference-library/src/index.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -226,6 +229,20 @@ function drawTags(s, vis, color, w, h) {
   }
 }
 
+function drawObjects(frame, w, h) {
+  const fs = Math.round(fontSize() * 0.75);
+  for (const o of frame.objects ?? []) {
+    const color = o.heldBy ? colorFor(o.heldBy.subject) : '#e8edf4';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = o.heldBy ? 3 : 2;
+    ctx.setLineDash(o.heldBy ? [] : [6, 4]);
+    ctx.strokeRect(o.box.x * w, o.box.y * h, o.box.w * w, o.box.h * h);
+    ctx.setLineDash([]);
+    const tag = `${o.id.replace('object_', '#')} ${o.label} ${Math.round(o.score * 100)}%${o.heldBy ? ` · ${o.heldBy.hand[0].toUpperCase()} hand` : ''}`;
+    label(tag, Math.min(w - fs * 6, Math.max(fs * 6, (o.box.x + o.box.w / 2) * w)), Math.max(fs, o.box.y * h - 5), color, fs);
+  }
+}
+
 function draw(frame) {
   const w = canvas.width;
   const h = canvas.height;
@@ -238,6 +255,7 @@ function draw(frame) {
       $('low-power').textContent = 'Texture stopped: this browser would not let me read the video. Everything else still works.';
     }
   }
+  if (opt('opt-boxes')) drawObjects(frame, w, h);
   for (const s of frame.subjects) {
     const color = colorFor(s.id);
     const vis = visibleOf(s);
@@ -303,6 +321,77 @@ function watchSpeed(frame) {
   return frame;
 }
 
+// ---- objects and the reference library ----
+const lib = new ReferenceLibrary();
+const pictures = {}; // frameIndex -> jpeg bytes, only when the person asked for pictures
+let pictureCount = 0;
+let pictureSize = { width: 640, height: 480 };
+const MAX_PICTURES = 150;
+
+function captureFor(frame) {
+  if (!opt('opt-images') || pictureCount >= MAX_PICTURES || !video.videoWidth || video.readyState < 2 || frame.index === undefined) return;
+  const need = lib.lastSample;
+  if (!need || need.frameIndex !== frame.index || pictures[frame.index]) return;
+  const c = document.createElement('canvas');
+  c.width = canvas.width;
+  c.height = canvas.height;
+  try {
+    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+    pictureSize = { width: c.width, height: c.height };
+    pictures[frame.index] = null; // reserve the slot so it is taken once
+    pictureCount += 1;
+    c.toBlob(async (b) => {
+      if (b) pictures[frame.index] = new Uint8Array(await b.arrayBuffer());
+    }, 'image/jpeg', 0.7);
+  } catch {
+    $('opt-images').checked = false;
+  }
+}
+
+function showObjects(frame) {
+  const list = $('objects-list');
+  if (!frame.objects) return;
+  list.innerHTML = frame.objects.length === 0
+    ? '<span class="dim">No objects in view.</span>'
+    : `<table><tbody>${frame.objects.map((o) => `<tr><td>${o.id.replace('object_', '#')} ${o.label}</td><td>${Math.round(o.score * 100)}%${o.heldBy ? ` · held by ${o.heldBy.subject} (${o.heldBy.hand})` : ''}</td></tr>`).join('')}</tbody></table>`;
+  const rows = lib.classes();
+  $('library-table').innerHTML = rows.length === 0
+    ? '<span class="dim">Nothing seen yet.</span>'
+    : `<table><tbody><tr><td class="dim">Class</td><td class="dim">seen · objects · held · size</td></tr>${rows.slice(0, 12).map((r) => `<tr><td>${r.label}</td><td>${r.sightings} · ${r.objects} · ${Math.round(r.heldShare * 100)}% · ${Math.round(r.meanWidth * 100)}×${Math.round(r.meanHeight * 100)}%</td></tr>`).join('')}</tbody></table>`;
+  $('lib-note').textContent = `${lib.sampleCount} samples${pictureCount ? `, ${pictureCount} pictures` : ''} ready to export.`;
+}
+
+function downloadBytes(name, bytes, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$('lib-zip').addEventListener('click', () => {
+  if (lib.sampleCount === 0) return setStatus('The library is empty. Run with "Track objects" ticked first.', true);
+  const images = Object.fromEntries(Object.entries(pictures).filter(([, v]) => v));
+  downloadBytes('motiontrc-dataset.zip', toDatasetZip(lib.samples, { ...pictureSize, images }), 'application/zip');
+  setStatus(`Saved ${lib.sampleCount} samples (COCO + YOLO).${Object.keys(images).length ? ' The pictures show people: keep the zip private.' : ''}`);
+});
+$('lib-coco').addEventListener('click', () => {
+  if (lib.sampleCount === 0) return setStatus('The library is empty. Run with "Track objects" ticked first.', true);
+  download('motiontrc.coco.json', JSON.stringify(toCoco(lib.samples, pictureSize)));
+});
+$('lib-json').addEventListener('click', () => {
+  if (lib.sampleCount === 0) return setStatus('The library is empty. Run with "Track objects" ticked first.', true);
+  download('motiontrc-library.json', JSON.stringify(lib.toJSON()));
+});
+$('lib-clear').addEventListener('click', () => {
+  lib.clear();
+  for (const k of Object.keys(pictures)) delete pictures[k];
+  pictureCount = 0;
+  $('library-table').innerHTML = '<span class="dim">Nothing seen yet.</span>';
+  $('lib-note').textContent = '';
+});
+
 const pct = (v) => `${Math.round(v * 100)}%`;
 const deg = (v) => (v === null || v === undefined ? '–' : `${Math.round(v)}°`);
 const kv = (rows) => rows.map(([a, b]) => `<span class="dim">${a}</span><span>${b}</span>`).join('');
@@ -332,12 +421,15 @@ function showSummary(frame) {
       if (s.face.head) rows.push(['head yaw / pitch / roll', `${deg(s.face.head.yaw)} ${deg(s.face.head.pitch)} ${deg(s.face.head.roll)}`]);
       rows.push(['expression', sm.expression], ['eyes open', `${pct(sm.eyeOpen.left)} / ${pct(sm.eyeOpen.right)}`], ['mouth open', pct(sm.mouthOpen)]);
     }
+    const held = (frame.objects ?? []).filter((o) => o.heldBy?.subject === s.id).map((o) => o.label);
+    if (held.length) rows.push(['holding', held.join(', ')]);
     if (s.hands) rows.push(['hands', ['left', 'right'].filter((k) => s.hands[k]).join(' + ') || 'none']);
     return `<div style="margin-bottom:10px"><span class="swatch" style="background:${colorFor(s.id)}"></span> <b>${s.id}</b>${s.id === frame.selected ? ' (following)' : ''}<div class="chips">${chips}</div><div class="kv">${kv(rows)}</div></div>`;
   }).join('');
 }
 
 function showDetails(frame) {
+  showObjects(frame);
   const s = pickSubject(frame);
   const quality = $('pose-quality').value;
   $('perf').innerHTML = kv([
@@ -376,6 +468,10 @@ function showDetails(frame) {
 
 function showAngles(frame) {
   watchSpeed(frame);
+  if (frame.objects) {
+    lib.observe(frame);
+    captureFor(frame);
+  }
   showSummary(frame);
   if (!$('page-details').hidden) showDetails(frame);
 }
@@ -480,7 +576,7 @@ function buildRegionBoxes() {
 function setRunning(running) {
   $('btn-stop').disabled = !running;
   $('btn-rec').disabled = !running;
-  for (const id of ['btn-webcam', 'btn-sim', 'file', 'people']) $(id).disabled = running;
+  for (const id of ['btn-webcam', 'btn-sim', 'file', 'people', 'opt-objects']) $(id).disabled = running;
 }
 
 async function begin(kind, file) {
@@ -495,6 +591,8 @@ async function begin(kind, file) {
   let detector;
   let handDetector = null;
   let faceDetector = null;
+  let objectDetector = null;
+  const wantObjects = opt('opt-objects');
   const people = Number($('people').value) || 1;
   mirrored = kind === 'webcam';
   if (kind === 'sim') {
@@ -510,6 +608,7 @@ async function begin(kind, file) {
     };
     handDetector = createSyntheticHandDetector({ people });
     faceDetector = createSyntheticFaceDetector({ people });
+    if (wantObjects) objectDetector = createSyntheticObjectDetector({ people });
     stage.classList.remove('mirror');
     canvas.width = 640;
     canvas.height = 480;
@@ -517,6 +616,7 @@ async function begin(kind, file) {
     detector = createMediaPipePoseDetector({ numPoses: people, quality: $('pose-quality').value });
     handDetector = createMediaPipeHandDetector({ numHands: people * 2 });
     faceDetector = createMediaPipeFaceDetector({ numFaces: people });
+    if (wantObjects) objectDetector = createMediaPipeObjectDetector();
     source = kind === 'webcam' ? webcamSource({ video }) : fileSource(file, { video });
     stage.classList.toggle('mirror', kind === 'webcam');
     video.addEventListener(
@@ -529,7 +629,7 @@ async function begin(kind, file) {
       { once: true },
     );
   }
-  tracker = createTracker({ detector, handDetector, faceDetector, faceLandmarks: true, source, regions: selectedRegions() });
+  tracker = createTracker({ detector, handDetector, faceDetector, objectDetector, faceLandmarks: true, source, regions: selectedRegions() });
   tracker.on('frame', (frame) => {
     draw(frame);
     showAngles(frame);
